@@ -27,6 +27,7 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
     'image-save-jpg': true,
     'utility-clean-link': true,
     'utility-pick-color': true,
+    'utility-qr-generator': true,
   },
   gifDefaults: {
     fps: 15,

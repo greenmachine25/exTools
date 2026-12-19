@@ -78,6 +78,53 @@ async function handlePickColor(ctx: ActionExecutionContext): Promise<void> {
   });
 }
 
+async function openQrGeneratorForTab(
+  tabId?: number,
+  initialData?: string
+): Promise<void> {
+  const payload = (initialData || '').trim();
+  const safePayload =
+    payload && !/^(chrome|chrome-extension|edge|about):/i.test(payload)
+      ? payload
+      : '';
+
+  if (tabId !== undefined) {
+    try {
+      await chrome.scripting.executeScript({
+        target: { tabId, frameIds: [0] },
+        files: ['qr-overlay.js'],
+      });
+      await chrome.tabs.sendMessage(
+        tabId,
+        {
+          type: 'OPEN_QR_MODAL',
+          initialData: safePayload || 'https://example.com',
+        },
+        { frameId: 0 }
+      );
+      return;
+    } catch {
+      // Restricted page (e.g., chrome:// or Chrome Web Store): fall back to standalone extension page
+    }
+  }
+
+  const baseUrl = chrome.runtime.getURL('qr/qr.html');
+  const targetUrl = safePayload
+    ? `${baseUrl}?data=${encodeURIComponent(safePayload)}`
+    : baseUrl;
+  await chrome.tabs.create({ url: targetUrl });
+}
+
+async function handleOpenQrGenerator(ctx: ActionExecutionContext): Promise<void> {
+  const initialData =
+    ctx.info.selectionText?.trim() ||
+    ctx.info.linkUrl ||
+    ctx.info.pageUrl ||
+    ctx.tab.url ||
+    '';
+  await openQrGeneratorForTab(ctx.tab.id, initialData);
+}
+
 const registry = createActionRegistry({
   videoToGif: {
     startInstantConversion: (ctx, mode) =>
@@ -93,6 +140,7 @@ const registry = createActionRegistry({
   utilities: {
     copyCleanLink: handleCopyCleanLink,
     pickColor: handlePickColor,
+    openQrGenerator: handleOpenQrGenerator,
   },
 });
 
@@ -347,6 +395,25 @@ chrome.runtime.onMessage.addListener(
           rgb: rawMessage.rgb,
           createdAt: Date.now(),
         }).then((recentColors) => sendResponse({ ok: true, recentColors }));
+        return true;
+      }
+
+      case 'OPEN_QR_GENERATOR': {
+        if (!isPopupSender(sender, runtimeId, popupPrefix)) {
+          sendResponse({ ok: false });
+          return false;
+        }
+        void (async () => {
+          const [activeTab] = await chrome.tabs.query({
+            active: true,
+            currentWindow: true,
+          });
+          await openQrGeneratorForTab(
+            activeTab?.id,
+            rawMessage.initialData || activeTab?.url || ''
+          );
+          sendResponse({ ok: true });
+        })();
         return true;
       }
 

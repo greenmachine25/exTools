@@ -1578,6 +1578,22 @@ html.page-hidden [data-anim-stage] .floating-file-pill {
   display: block;
 }
 
+.rpc-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rpc-pill-ghost {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: 999px;
+}
+
 .rpc-pill-btn {
   background: var(--grad-accent);
   color: #080a0c;

@@ -13,6 +13,7 @@ function copyStaticAssets() {
   fs.mkdirSync(path.join(distDir, 'icons'), { recursive: true });
   fs.mkdirSync(path.join(distDir, 'offscreen'), { recursive: true });
   fs.mkdirSync(path.join(distDir, 'popup'), { recursive: true });
+  fs.mkdirSync(path.join(distDir, 'qr'), { recursive: true });
 
   fs.copyFileSync(
     path.join(rootDir, 'manifest.json'),
@@ -32,11 +33,12 @@ function copyStaticAssets() {
     }
   }
 
-  // Copy HTML & CSS for offscreen and popup
+  // Copy HTML & CSS for offscreen, popup, and standalone QR page
   const staticPairs = [
     ['src/offscreen/offscreen.html', 'offscreen/offscreen.html'],
     ['src/popup/popup.html', 'popup/popup.html'],
     ['src/popup/popup.css', 'popup/popup.css'],
+    ['src/qr/qr.html', 'qr/qr.html'],
   ];
 
   for (const [src, dest] of staticPairs) {
@@ -71,6 +73,18 @@ const configs = [
     entryPoints: [path.join(rootDir, 'src/content/index.ts')],
     outfile: path.join(distDir, 'content.js'),
     format: 'iife',
+  },
+  {
+    ...commonOptions,
+    entryPoints: [path.join(rootDir, 'src/qr/overlay.ts')],
+    outfile: path.join(distDir, 'qr-overlay.js'),
+    format: 'iife',
+  },
+  {
+    ...commonOptions,
+    entryPoints: [path.join(rootDir, 'src/qr/page.ts')],
+    outfile: path.join(distDir, 'qr/qr.js'),
+    format: 'esm',
   },
   {
     ...commonOptions,

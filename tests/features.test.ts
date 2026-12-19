@@ -172,3 +172,81 @@ describe('Sparse delta quantization optimization', () => {
     }
   });
 });
+
+describe('QR code styling config & preset sanitization', () => {
+  it('builds gradient and solid QR options with clamped sizes and roundness', async () => {
+    const { buildQrStylingOptions, sanitizeQrPreset } = await import(
+      '../src/shared/qr-engine.js'
+    );
+
+    const gradOpts = buildQrStylingOptions({
+      size: 5000,
+      data: 'https://greenmachine25.github.io/exTools/',
+      processedLogoUrl: 'data:image/png;base64,abc',
+      errorCorrection: 'H',
+      hideDotsBehindLogo: true,
+      logoSize: 0.9,
+      logoMargin: 99,
+      dotType: 'classy-rounded',
+      isGradient: true,
+      color1: '#a3e635',
+      color2: '#2dd4bf',
+      singleColor: '#ffffff',
+      isRounded: true,
+    });
+
+    expect(gradOpts.width).toBe(2000);
+    expect(gradOpts.height).toBe(2000);
+    expect(gradOpts.imageOptions?.imageSize).toBe(0.55);
+    expect(gradOpts.imageOptions?.margin).toBe(16);
+    expect(gradOpts.dotsOptions?.type).toBe('classy-rounded');
+    expect(gradOpts.dotsOptions?.gradient?.colorStops).toEqual([
+      { offset: 0, color: '#a3e635' },
+      { offset: 1, color: '#2dd4bf' },
+    ]);
+    expect(gradOpts.cornersSquareOptions?.type).toBe('extra-rounded');
+
+    const solidOpts = buildQrStylingOptions({
+      size: 100,
+      data: '',
+      processedLogoUrl: '',
+      errorCorrection: 'M',
+      hideDotsBehindLogo: false,
+      logoSize: 0.01,
+      logoMargin: -5,
+      dotType: 'square',
+      isGradient: false,
+      color1: '#a3e635',
+      color2: '#2dd4bf',
+      singleColor: '#112233',
+      isRounded: false,
+    });
+
+    expect(solidOpts.width).toBe(200);
+    expect(solidOpts.data).toBe(' ');
+    expect(solidOpts.dotsOptions?.color).toBe('#112233');
+    expect(solidOpts.dotsOptions?.gradient).toBeUndefined();
+    expect(solidOpts.cornersSquareOptions?.type).toBe('square');
+
+    const cleanPreset = sanitizeQrPreset({
+      id: 'p1',
+      isGradient: true,
+      singleColor: 'not-a-color',
+      color1: '#A3E635',
+      color2: '#2DD4BF',
+      isRounded: true,
+      dotType: 'dots',
+    });
+    expect(cleanPreset).toEqual({
+      id: 'p1',
+      isGradient: true,
+      singleColor: '#ffffff',
+      color1: '#a3e635',
+      color2: '#2dd4bf',
+      isRounded: true,
+      dotType: 'dots',
+    });
+    expect(sanitizeQrPreset({ id: '' })).toBeNull();
+  });
+});
+

@@ -10,6 +10,7 @@ import type {
 const actionsListEl = document.getElementById('actionsList') as HTMLDivElement;
 const recentListEl = document.getElementById('recentList') as HTMLDivElement;
 const colorSwatchesEl = document.getElementById('colorSwatches') as HTMLDivElement;
+const openQrBtn = document.getElementById('openQrBtn') as HTMLButtonElement;
 const pickColorBtn = document.getElementById('pickColorBtn') as HTMLButtonElement;
 const saveStatusEl = document.getElementById('saveStatus') as HTMLSpanElement;
 const resetBtn = document.getElementById('resetBtn') as HTMLButtonElement;
@@ -204,6 +205,12 @@ async function updateSettings(patch: Partial<ExtensionSettings>): Promise<void> 
 }
 
 function bindEvents(): void {
+  openQrBtn.addEventListener('click', () => {
+    void sendBg({ type: 'OPEN_QR_GENERATOR' }).then(() => {
+      window.close();
+    });
+  });
+
   pickColorBtn.addEventListener('click', () => {
     const Ctor = (window as unknown as { EyeDropper?: EyeDropperCtor }).EyeDropper;
     if (typeof Ctor !== 'function') {

@@ -3,12 +3,14 @@ import type { ActionExecutionContext, ContextActionModule } from '../types.js';
 export interface UtilitiesHandlers {
   copyCleanLink: (ctx: ActionExecutionContext) => Promise<void>;
   pickColor: (ctx: ActionExecutionContext) => Promise<void>;
+  openQrGenerator: (ctx: ActionExecutionContext) => Promise<void>;
 }
 
 /**
  * Everyday local right-click micro-tools:
  *  - Copy clean link (strips utm, fbclid, gclid, si, Amazon ref/tag, etc.)
  *  - Pick color (Chrome native EyeDropper -> copies hex)
+ *  - Generate QR code... (custom logos, gradients, dot styles, presets, PNG/SVG export)
  */
 export function createUtilitiesModule(
   handlers: UtilitiesHandlers
@@ -16,7 +18,7 @@ export function createUtilitiesModule(
   return {
     id: 'quick-tools',
     name: 'Quick tools',
-    description: 'Strip tracking parameters from links and sample colors on screen.',
+    description: 'Strip tracking parameters from links, sample colors, and build custom QR codes.',
     actions: [
       {
         id: 'utility-clean-link',
@@ -35,6 +37,15 @@ export function createUtilitiesModule(
         contexts: ['page', 'image', 'video', 'frame'],
         defaultEnabled: true,
         execute: (ctx) => handlers.pickColor(ctx),
+      },
+      {
+        id: 'utility-qr-generator',
+        getTitle: () => 'Generate QR code...',
+        description:
+          'Create a custom QR code with center logos, gradients, dot styles, presets, and PNG or SVG export.',
+        contexts: ['page', 'link', 'selection', 'image', 'video'],
+        defaultEnabled: true,
+        execute: (ctx) => handlers.openQrGenerator(ctx),
       },
     ],
   };

@@ -164,6 +164,8 @@ def run_e2e():
             assert "Save image as jpg" in titles
             assert "Copy clean link" in titles
             assert "Pick color" in titles
+            assert "Generate QR code..." in titles
+            assert popup.locator("#openQrBtn").is_visible()
             assert popup.locator("#pickColorBtn").is_visible()
             assert popup.locator("#imageCompressCapMb").input_value() == "10"
 
@@ -181,7 +183,7 @@ def run_e2e():
             assert design_ok["ok"], f"Design check failed: {design_ok}"
             popup_font = popup.evaluate("() => getComputedStyle(document.body).fontFamily")
             assert "system-ui" in popup_font, f"Expected system-ui font, got: {popup_font}"
-            print(f"[E2E] Popup design invariants, 9 actions & native system font verified ({popup_font})!")
+            print(f"[E2E] Popup design invariants, 10 actions & native system font verified ({popup_font})!")
 
             # Update size cap to 15mb and verify dynamic menu label updates
             popup.fill("#sizeCapMb", "15")
@@ -825,6 +827,86 @@ def run_e2e():
                 time.sleep(0.35)
             assert after_jobs > before_jobs, "Quick video prompt conversion did not complete"
             print(f"[E2E] Ctrl+Right-Click video prompt capped GIF conversion verified! ({before_jobs} -> {after_jobs} jobs)")
+
+            # 14) Verify lazy QR code generator overlay (closed Shadow DOM) + standalone QR page customization & export
+            sw.evaluate(
+                """async ({ tabId, pageUrl }) => {
+                  await chrome.scripting.executeScript({
+                    target: { tabId, frameIds: [0] },
+                    files: ['qr-overlay.js'],
+                  });
+                  await chrome.tabs.sendMessage(
+                    tabId,
+                    { type: 'OPEN_QR_MODAL', initialData: pageUrl },
+                    { frameId: 0 }
+                  );
+                }""",
+                {"tabId": tab_id, "pageUrl": f"http://127.0.0.1:{port}/index.html"},
+            )
+            page.wait_for_selector("#extools-qr-modal-host", timeout=8000)
+            qr_closed = page.evaluate(
+                "() => document.getElementById('extools-qr-modal-host')?.shadowRoot === null"
+            )
+            assert qr_closed, "QR modal must use a closed Shadow DOM"
+            page.keyboard.press("Escape")
+            page.wait_for_selector("#extools-qr-modal-host", state="detached", timeout=5000)
+            print("[E2E] Lazy QR code overlay (closed Shadow DOM + Esc close) verified!")
+
+            # Verify standalone QR page renders QR canvas, customizes dot style, saves preset, and exports PNG/SVG
+            qr_page = context.new_page()
+            qr_page.goto(
+                f"chrome-extension://{extension_id}/qr/qr.html?data=https%3A%2F%2Fgreenmachine25.github.io%2FexTools%2F%3Futm_source%3Dtest"
+            )
+            qr_page.wait_for_selector(".qr-canvas-mount canvas", timeout=8000)
+            # Strip tracking params via inline Clean link button
+            qr_page.locator(".qr-inline-link").click()
+            cleaned_payload = qr_page.locator(".qr-input").input_value()
+            assert "utm_source" not in cleaned_payload, f"Expected cleaned payload, got: {cleaned_payload}"
+            # Switch dot pattern style to Dots and save preset
+            qr_page.get_by_role("button", name="Dots", exact=True).click()
+            before_presets = qr_page.locator(".qr-preset-item").count()
+            qr_page.get_by_role("button", name="Save preset").click()
+            qr_page.wait_for_timeout(200)
+            after_presets = qr_page.locator(".qr-preset-item").count()
+            assert after_presets == before_presets + 1, f"Preset not saved ({before_presets} -> {after_presets})"
+            # Verify design invariants (zero shadows, zero uppercase)
+            qr_design = qr_page.evaluate(
+                """() => {
+                  for (const el of document.querySelectorAll('*')) {
+                    const cs = getComputedStyle(el);
+                    if (cs.boxShadow && cs.boxShadow !== 'none') return 'shadow:' + el.className;
+                    if (cs.textTransform === 'uppercase') return 'upper:' + el.className;
+                  }
+                  return 'ok';
+                }"""
+            )
+            assert qr_design == "ok", f"QR page design invariant failed: {qr_design}"
+            # Verify PNG and SVG downloads land in download_dir with valid magic bytes
+            before_pngs = set(download_dir.glob("*.png"))
+            qr_page.get_by_role("button", name="Download PNG").click()
+            qr_png_path = None
+            for _ in range(40):
+                new_pngs = [p for p in download_dir.glob("*.png") if p not in before_pngs and p.stat().st_size > 0]
+                if new_pngs:
+                    qr_png_path = new_pngs[0]
+                    break
+                time.sleep(0.15)
+            assert qr_png_path is not None, "Expected downloaded QR PNG file"
+            assert qr_png_path.read_bytes()[:4] == b"\x89PNG", "Downloaded QR PNG is not a valid PNG"
+
+            before_svgs = set(download_dir.glob("*.svg"))
+            qr_page.get_by_role("button", name="Download SVG").click()
+            qr_svg_path = None
+            for _ in range(40):
+                new_svgs = [p for p in download_dir.glob("*.svg") if p not in before_svgs and p.stat().st_size > 0]
+                if new_svgs:
+                    qr_svg_path = new_svgs[0]
+                    break
+                time.sleep(0.15)
+            assert qr_svg_path is not None, "Expected downloaded QR SVG file"
+            assert b"<svg" in qr_svg_path.read_bytes()[:200], "Downloaded QR SVG is not valid SVG"
+            print(f"[E2E] QR Code Generator standalone page, clean link, presets, PNG ({qr_png_path.stat().st_size:,} B) & SVG ({qr_svg_path.stat().st_size:,} B) export verified!")
+            qr_page.close()
 
             context.close()
             print("[E2E] ALL CHECKS PASSED!")

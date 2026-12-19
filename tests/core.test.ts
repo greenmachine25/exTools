@@ -202,11 +202,12 @@ describe('Modular ActionRegistry', () => {
     const saveImageAsFormat = vi.fn().mockResolvedValue(undefined);
     const copyCleanLink = vi.fn().mockResolvedValue(undefined);
     const pickColor = vi.fn().mockResolvedValue(undefined);
+    const openQrGenerator = vi.fn().mockResolvedValue(undefined);
 
     const registry = createActionRegistry({
       videoToGif: { startInstantConversion, openCustomModal, grabVideoFrame },
       imageShelf: { copyImageAsPng, saveImageAsFormat },
-      utilities: { copyCleanLink, pickColor },
+      utilities: { copyCleanLink, pickColor, openQrGenerator },
     });
 
     const customSettings = {
@@ -216,8 +217,8 @@ describe('Modular ActionRegistry', () => {
 
     await registry.rebuildContextMenus(customSettings);
 
-    // 4 primary video actions + 4 hidden overlay video actions + 3 image actions + 2 quick tools = 13
-    expect(created).toHaveLength(13);
+    // 4 primary video actions + 4 hidden overlay video actions + 3 image actions + 3 quick tools = 14
+    expect(created).toHaveLength(14);
     const cappedItem = created.find((c) => c.id === 'video-save-gif-capped');
     expect(cappedItem?.title).toBe('Save as gif (under 25mb)');
 
@@ -235,6 +236,9 @@ describe('Modular ActionRegistry', () => {
 
     const pickColorItem = created.find((c) => c.id === 'utility-pick-color');
     expect(pickColorItem?.title).toBe('Pick color');
+
+    const qrItem = created.find((c) => c.id === 'utility-qr-generator');
+    expect(qrItem?.title).toBe('Generate QR code...');
 
     const overlayItem = created.find(
       (c) => c.id === `${OVERLAY_MENU_PREFIX}video-save-gif-capped`

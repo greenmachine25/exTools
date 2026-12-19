@@ -76,6 +76,10 @@ export type BackgroundMessage =
       rgb: string;
     }
   | {
+      type: 'OPEN_QR_GENERATOR';
+      initialData?: string;
+    }
+  | {
       type: 'GET_POPUP_STATE';
     }
   | {
@@ -169,6 +173,10 @@ export type ContentMessage =
     }
   | {
       type: 'OPEN_EYE_DROPPER';
+    }
+  | {
+      type: 'OPEN_QR_MODAL';
+      initialData: string;
     };
 
 export type OffscreenMessage =
