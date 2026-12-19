@@ -1,7 +1,9 @@
 import QRCodeStyling, { type ErrorCorrectionLevel } from 'qr-code-styling';
+import { blobToBase64 } from '../shared/binary.js';
 import {
   buildQrStylingOptions,
   loadQrPresets,
+  MAX_QR_PAYLOAD_LENGTH,
   MAX_QR_PRESETS,
   processQrLogo,
   sanitizeUploadedSvg,
@@ -10,11 +12,12 @@ import {
   type QrLogoShape,
   type QrPreset,
 } from '../shared/qr-engine.js';
+import { createGradientSvgShell, createSvgEl } from '../shared/svg.js';
 import { SYSTEM_FONT_FAMILY } from '../shared/theme.js';
 import { cleanTrackingUrl } from '../shared/url-cleaner.js';
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
 const MAX_LOGO_FILE_BYTES = 10 * 1024 * 1024;
+const ALLOWED_LOGO_EXT_RE = /\.(svg|png|jpe?g|webp|ico|gif|bmp)$/i;
 
 const DOT_OPTIONS: { label: string; value: QrDotStyle }[] = [
   { label: 'Rounded', value: 'rounded' },
@@ -683,43 +686,17 @@ export const QR_UI_STYLES = `
 `;
 
 function createQrHeaderIconSvg(): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('viewBox', '0 0 20 20');
-  svg.setAttribute('fill', 'none');
-
-  const defs = document.createElementNS(SVG_NS, 'defs');
-  const grad = document.createElementNS(SVG_NS, 'linearGradient');
-  grad.setAttribute('id', 'extools-qr-hgrad');
-  grad.setAttribute('x1', '0%');
-  grad.setAttribute('y1', '0%');
-  grad.setAttribute('x2', '100%');
-  grad.setAttribute('y2', '100%');
-  const s1 = document.createElementNS(SVG_NS, 'stop');
-  s1.setAttribute('offset', '0%');
-  s1.setAttribute('stop-color', '#a3e635');
-  const s2 = document.createElementNS(SVG_NS, 'stop');
-  s2.setAttribute('offset', '100%');
-  s2.setAttribute('stop-color', '#2dd4bf');
-  grad.appendChild(s1);
-  grad.appendChild(s2);
-  defs.appendChild(grad);
-  svg.appendChild(defs);
+  const { svg, strokeUrl } = createGradientSvgShell('extools-qr-hgrad');
 
   const rects: [string, string, string, string, string][] = [
     ['3', '3', '5.5', '5.5', '1.2'],
     ['11.5', '3', '5.5', '5.5', '1.2'],
     ['3', '11.5', '5.5', '5.5', '1.2'],
   ];
-  for (const [x, y, w, h, rx] of rects) {
-    const r = document.createElementNS(SVG_NS, 'rect');
-    r.setAttribute('x', x);
-    r.setAttribute('y', y);
-    r.setAttribute('width', w);
-    r.setAttribute('height', h);
-    r.setAttribute('rx', rx);
-    r.setAttribute('stroke', 'url(#extools-qr-hgrad)');
-    r.setAttribute('stroke-width', '1.6');
-    svg.appendChild(r);
+  for (const [x, y, width, height, rx] of rects) {
+    svg.appendChild(
+      createSvgEl('rect', { x, y, width, height, rx, stroke: strokeUrl, 'stroke-width': '1.6' })
+    );
   }
 
   const dots: [string, string][] = [
@@ -729,28 +706,10 @@ function createQrHeaderIconSvg(): SVGSVGElement {
     ['15.5', '15.5'],
   ];
   for (const [cx, cy] of dots) {
-    const c = document.createElementNS(SVG_NS, 'circle');
-    c.setAttribute('cx', cx);
-    c.setAttribute('cy', cy);
-    c.setAttribute('r', '1.1');
-    c.setAttribute('fill', 'url(#extools-qr-hgrad)');
-    svg.appendChild(c);
+    svg.appendChild(createSvgEl('circle', { cx, cy, r: '1.1', fill: strokeUrl }));
   }
 
   return svg;
-}
-
-function blobToBase64(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      const str = typeof reader.result === 'string' ? reader.result : '';
-      const idx = str.indexOf(',');
-      resolve(idx >= 0 ? str.slice(idx + 1) : str);
-    };
-    reader.onerror = () => reject(new Error('Failed to encode blob'));
-    reader.readAsDataURL(blob);
-  });
 }
 
 function triggerBlobDownload(blob: Blob, filename: string): void {
@@ -803,7 +762,10 @@ export class QrGeneratorUI {
   private presets: QrPreset[] = [];
   private qrInstance: QRCodeStyling | null = null;
   private logoProcessSeq = 0;
+  private logoUploadSeq = 0;
   private statusTimer: number | null = null;
+  private copyTimer: number | null = null;
+  private updateRafId: number | null = null;
   private onKeyDownBound: ((e: KeyboardEvent) => void) | null = null;
   private disposed = false;
 
@@ -826,7 +788,7 @@ export class QrGeneratorUI {
   private copyBtn!: HTMLButtonElement;
 
   constructor(private readonly opts: QrGeneratorMountOptions) {
-    this.data = opts.initialData.trim() || 'https://example.com';
+    this.data = opts.initialData.trim().slice(0, MAX_QR_PAYLOAD_LENGTH) || 'https://example.com';
     this.mount();
   }
 
@@ -930,10 +892,11 @@ export class QrGeneratorUI {
     this.payloadInput = document.createElement('input');
     this.payloadInput.type = 'text';
     this.payloadInput.className = 'qr-input';
+    this.payloadInput.maxLength = MAX_QR_PAYLOAD_LENGTH;
     this.payloadInput.value = this.data;
     this.payloadInput.placeholder = 'https://example.com';
     this.payloadInput.addEventListener('input', () => {
-      this.data = this.payloadInput.value;
+      this.data = this.payloadInput.value.slice(0, MAX_QR_PAYLOAD_LENGTH);
       this.updateCleanLinkHint();
       this.updateQr();
     });
@@ -1526,27 +1489,39 @@ export class QrGeneratorUI {
       return;
     }
 
-    this.revokeRawLogoUrl();
-    this.logoFileName = file.name || 'custom_logo';
-
     const isSvg =
       file.type === 'image/svg+xml' || file.name.toLowerCase().endsWith('.svg');
+    const isImage =
+      isSvg || file.type.startsWith('image/') || ALLOWED_LOGO_EXT_RE.test(file.name);
+    if (!isImage) {
+      this.flashStatus('Unsupported logo format');
+      return;
+    }
+
+    const uploadSeq = ++this.logoUploadSeq;
+    this.revokeRawLogoUrl();
+    this.logoFileName = file.name || 'custom_logo';
 
     if (isSvg) {
       const reader = new FileReader();
       reader.onload = () => {
-        if (this.disposed) return;
+        if (this.disposed || uploadSeq !== this.logoUploadSeq) return;
         const sanitized = sanitizeUploadedSvg(String(reader.result || ''));
         if (!sanitized) {
           this.flashStatus('Could not parse SVG file');
           return;
         }
+        this.revokeRawLogoUrl();
         const blob = new Blob([sanitized], { type: 'image/svg+xml' });
         this.rawLogoUrl = URL.createObjectURL(blob);
         this.errorCorrection = 'H';
         this.ecSelect.value = 'H';
         this.ecReadout.textContent = EC_LABELS.H;
         void this.reprocessLogoAndUpdate(true);
+      };
+      reader.onerror = () => {
+        if (this.disposed || uploadSeq !== this.logoUploadSeq) return;
+        this.flashStatus('Could not read SVG file');
       };
       reader.readAsText(file);
       return;
@@ -1560,6 +1535,7 @@ export class QrGeneratorUI {
   }
 
   private removeLogo(): void {
+    this.logoUploadSeq++;
     this.revokeRawLogoUrl();
     this.processedLogoUrl = '';
     this.logoFileName = '';
@@ -1621,17 +1597,32 @@ export class QrGeneratorUI {
 
   private initQrInstance(): void {
     const previewSize = Math.min(this.size, 360);
-    this.qrInstance = new QRCodeStyling(this.buildCurrentOptions(previewSize));
-    this.qrMountEl.textContent = '';
-    this.qrInstance.append(this.qrMountEl);
+    try {
+      this.qrInstance = new QRCodeStyling(this.buildCurrentOptions(previewSize));
+      this.qrMountEl.textContent = '';
+      this.qrInstance.append(this.qrMountEl);
+    } catch {
+      this.flashStatus('Payload too long for this error correction level');
+    }
     this.updatePreviewMeta();
   }
 
   private updateQr(): void {
-    if (!this.qrInstance) return;
-    const previewSize = Math.min(this.size, 360);
-    this.qrInstance.update(this.buildCurrentOptions(previewSize));
-    this.updatePreviewMeta();
+    if (this.disposed || !this.qrInstance) return;
+    if (this.updateRafId !== null) {
+      window.cancelAnimationFrame(this.updateRafId);
+    }
+    this.updateRafId = window.requestAnimationFrame(() => {
+      this.updateRafId = null;
+      if (this.disposed || !this.qrInstance) return;
+      const previewSize = Math.min(this.size, 360);
+      try {
+        this.qrInstance.update(this.buildCurrentOptions(previewSize));
+      } catch {
+        this.flashStatus('Payload too long for this error correction level');
+      }
+      this.updatePreviewMeta();
+    });
   }
 
   private updatePreviewMeta(): void {
@@ -1686,7 +1677,11 @@ export class QrGeneratorUI {
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
         this.copyBtn.textContent = 'Copied!';
         this.flashStatus(`Copied ${this.size} × ${this.size} PNG to clipboard`);
-        window.setTimeout(() => {
+        if (this.copyTimer !== null) {
+          window.clearTimeout(this.copyTimer);
+        }
+        this.copyTimer = window.setTimeout(() => {
+          this.copyTimer = null;
           if (!this.disposed) this.copyBtn.textContent = 'Copy PNG';
         }, 1800);
         return;
@@ -1793,15 +1788,33 @@ export class QrGeneratorUI {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.logoUploadSeq++;
+    this.logoProcessSeq++;
     if (this.statusTimer !== null) {
       window.clearTimeout(this.statusTimer);
       this.statusTimer = null;
+    }
+    if (this.copyTimer !== null) {
+      window.clearTimeout(this.copyTimer);
+      this.copyTimer = null;
+    }
+    if (this.updateRafId !== null) {
+      window.cancelAnimationFrame(this.updateRafId);
+      this.updateRafId = null;
     }
     if (this.onKeyDownBound) {
       window.removeEventListener('keydown', this.onKeyDownBound, true);
       this.onKeyDownBound = null;
     }
     this.revokeRawLogoUrl();
+    this.processedLogoUrl = '';
+    if (this.qrMountEl) {
+      for (const canvas of Array.from(this.qrMountEl.querySelectorAll('canvas'))) {
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+      this.qrMountEl.textContent = '';
+    }
     this.qrInstance = null;
   }
 }

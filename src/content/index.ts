@@ -1,3 +1,4 @@
+import { base64ToBlob, blobToBase64 } from '../shared/binary.js';
 import {
   DROP_VIDEO_PORT_NAME,
   type BackgroundMessage,
@@ -141,17 +142,8 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
   }
 }
 
-function base64ToPngBlob(base64: string): Blob {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return new Blob([bytes], { type: 'image/png' });
-}
-
-async function tryWritePngPromiseToClipboard(
-  blobPromise: Promise<Blob>
+async function tryWritePngToClipboard(
+  png: Blob | Promise<Blob>
 ): Promise<boolean> {
   try {
     if (
@@ -161,29 +153,12 @@ async function tryWritePngPromiseToClipboard(
       typeof ClipboardItem !== 'undefined'
     ) {
       await navigator.clipboard.write([
-        new ClipboardItem({ 'image/png': blobPromise }),
+        new ClipboardItem({ 'image/png': png }),
       ]);
       return true;
     }
   } catch {
     // Fall through to post-resolve fallback or toast notice
-  }
-  return false;
-}
-
-async function tryWritePngBlobToClipboard(blob: Blob): Promise<boolean> {
-  try {
-    if (
-      typeof navigator !== 'undefined' &&
-      navigator.clipboard &&
-      typeof navigator.clipboard.write === 'function' &&
-      typeof ClipboardItem !== 'undefined'
-    ) {
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-      return true;
-    }
-  } catch {
-    // Ignore clipboard rejection
   }
   return false;
 }
@@ -423,11 +398,14 @@ async function extractImageBase64InPage(
     }
   }
 
+  const canvas = document.createElement('canvas');
   try {
-    const w = img.naturalWidth || Math.round(img.clientWidth);
-    const h = img.naturalHeight || Math.round(img.clientHeight);
-    if (w > 0 && h > 0) {
-      const canvas = document.createElement('canvas');
+    const rawW = img.naturalWidth || Math.round(img.clientWidth);
+    const rawH = img.naturalHeight || Math.round(img.clientHeight);
+    if (rawW > 0 && rawH > 0) {
+      const scale = Math.min(1, 4096 / Math.max(rawW, rawH));
+      const w = Math.max(1, Math.round(rawW * scale));
+      const h = Math.max(1, Math.round(rawH * scale));
       canvas.width = w;
       canvas.height = h;
       const ctx = canvas.getContext('2d');
@@ -444,6 +422,9 @@ async function extractImageBase64InPage(
     }
   } catch {
     // Tainted cross-origin canvas; background offscreen fetcher handles HTTP(S) URLs
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
   }
 
   return null;
@@ -496,12 +477,12 @@ function handleCtrlRightClickImage(img: HTMLImageElement): void {
     if (!res || !res.ok || !res.pngBase64) {
       throw new Error(res?.error || 'Could not decode image.');
     }
-    return base64ToPngBlob(res.pngBase64);
+    return base64ToBlob(res.pngBase64, 'image/png', 'image/png');
   });
   // Prevent unhandled rejection if ClipboardItem is unsupported
   blobPromise.catch(() => {});
 
-  const gestureWritePromise = tryWritePngPromiseToClipboard(blobPromise);
+  const gestureWritePromise = tryWritePngToClipboard(blobPromise);
 
   void Promise.all([resPromise, gestureWritePromise]).then(
     async ([res, copiedInGesture]) => {
@@ -520,7 +501,9 @@ function handleCtrlRightClickImage(img: HTMLImageElement): void {
 
       let copied = copiedInGesture;
       if (!copied) {
-        copied = await tryWritePngBlobToClipboard(base64ToPngBlob(res.pngBase64));
+        copied = await tryWritePngToClipboard(
+          base64ToBlob(res.pngBase64, 'image/png', 'image/png')
+        );
       }
 
       const dims = res.width && res.height ? `${res.width}×${res.height}` : '';
@@ -610,19 +593,6 @@ function onDocumentContextMenu(event: MouseEvent): void {
     event.stopPropagation();
     handleCtrlRightClickImage(hitImage);
   }
-}
-
-function blobToBase64(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      const str = typeof reader.result === 'string' ? reader.result : '';
-      const idx = str.indexOf(',');
-      resolve(idx >= 0 ? str.slice(idx + 1) : str);
-    };
-    reader.onerror = () => reject(new Error('Failed to read file'));
-    reader.readAsDataURL(blob);
-  });
 }
 
 function findSelectedImage(): HTMLImageElement | null {

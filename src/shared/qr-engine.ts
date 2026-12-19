@@ -38,6 +38,8 @@ export interface QrStylingParams {
 
 export const QR_PRESETS_STORAGE_KEY = 'extools_qr_presets_v1';
 export const MAX_QR_PRESETS = 16;
+export const MAX_QR_PAYLOAD_LENGTH = 2000;
+const MAX_SVG_INPUT_CHARS = 5 * 1024 * 1024;
 
 export const DEFAULT_QR_PRESETS: QrPreset[] = [
   {
@@ -79,7 +81,17 @@ const DANGEROUS_SVG_TAGS = new Set([
   'animate',
   'animatetransform',
   'animatemotion',
+  'feimage',
+  'handler',
+  'listener',
+  'base',
+  'meta',
+  'link',
+  'audio',
+  'video',
 ]);
+
+const URL_ATTRS = new Set(['href', 'xlink:href', 'src', 'action', 'formaction']);
 
 const VALID_DOT_TYPES = new Set<QrDotStyle>([
   'rounded',
@@ -96,6 +108,14 @@ function safeHex(value: unknown, fallback: string): string {
     return value.trim().toLowerCase();
   }
   return fallback;
+}
+
+function sanitizeCssText(css: string): string {
+  return css
+    .replace(/@import\b[^;]*(;|$)/gi, '')
+    .replace(/expression\s*\([^)]*\)/gi, '')
+    .replace(/-moz-binding\s*:[^;]*(;|$)/gi, '')
+    .replace(/url\(\s*(['"]?)(?!#)[^)]*\1\s*\)/gi, 'none');
 }
 
 export function sanitizeQrPreset(raw: unknown): QrPreset | null {
@@ -119,11 +139,17 @@ export function sanitizeQrPreset(raw: unknown): QrPreset | null {
 }
 
 /**
- * Strips scripts, foreignObject, animation tags, event handlers, and unsafe URL schemes
- * from an uploaded SVG string before rendering it as a logo image.
+ * Strips scripts, foreignObject, animation tags, event handlers, external URLs,
+ * and unsafe CSS rules from an uploaded SVG string before rendering it as a logo image.
  */
 export function sanitizeUploadedSvg(svgText: string): string | null {
-  if (typeof svgText !== 'string' || svgText.trim().length === 0) return null;
+  if (
+    typeof svgText !== 'string' ||
+    svgText.trim().length === 0 ||
+    svgText.length > MAX_SVG_INPUT_CHARS
+  ) {
+    return null;
+  }
   if (typeof DOMParser === 'undefined' || typeof XMLSerializer === 'undefined') {
     return null;
   }
@@ -139,18 +165,33 @@ export function sanitizeUploadedSvg(svgText: string): string | null {
         el.remove();
         continue;
       }
+      if (tag === 'style' && el.textContent) {
+        el.textContent = sanitizeCssText(el.textContent);
+      }
       if (!el.attributes) continue;
       for (const attr of Array.from(el.attributes)) {
         const name = attr.name.toLowerCase();
         // eslint-disable-next-line no-control-regex
         const val = (attr.value || '').replace(/[\x00-\x20]+/g, '').toLowerCase();
-        if (
-          name.startsWith('on') ||
-          ((name === 'href' || name === 'xlink:href' || name === 'src') &&
-            (val.startsWith('javascript:') ||
-              val.startsWith('vbscript:') ||
-              val.startsWith('data:')))
-        ) {
+        if (name.startsWith('on')) {
+          el.removeAttribute(attr.name);
+          continue;
+        }
+        if (URL_ATTRS.has(name)) {
+          // Only allow internal fragment references (e.g., #gradientId); block javascript:, data:, http(s):
+          if (!val.startsWith('#')) {
+            el.removeAttribute(attr.name);
+          }
+          continue;
+        }
+        if (name === 'style') {
+          const cleaned = sanitizeCssText(attr.value || '');
+          if (cleaned !== attr.value) {
+            el.setAttribute(attr.name, cleaned);
+          }
+          continue;
+        }
+        if (/url\(\s*['"]?(?!#)/i.test(attr.value || '')) {
           el.removeAttribute(attr.name);
         }
       }
@@ -170,11 +211,12 @@ export function buildQrStylingOptions(params: QrStylingParams): Options {
   const safeLogoSize = Math.max(0.1, Math.min(0.55, Number(params.logoSize) || 0.26));
   const safeLogoMargin = Math.max(0, Math.min(16, Math.round(params.logoMargin || 0)));
   const dotType: DotType = VALID_DOT_TYPES.has(params.dotType) ? params.dotType : 'rounded';
+  const safeData = (params.data || ' ').slice(0, MAX_QR_PAYLOAD_LENGTH);
 
   return {
     width: safeSize,
     height: safeSize,
-    data: params.data || ' ',
+    data: safeData,
     image: params.processedLogoUrl || undefined,
     qrOptions: {
       errorCorrectionLevel: params.errorCorrection,
@@ -230,9 +272,15 @@ export function processQrLogo(options: {
 
     const img = new Image();
     img.crossOrigin = 'anonymous';
+    const clearHandlers = () => {
+      img.onload = null;
+      img.onerror = null;
+    };
+
     img.onload = () => {
+      clearHandlers();
+      const canvas = document.createElement('canvas');
       try {
-        const canvas = document.createElement('canvas');
         const sz = 512;
         canvas.width = sz;
         canvas.height = sz;
@@ -274,8 +322,13 @@ export function processQrLogo(options: {
           }
         };
 
-        if (options.logoBgColor !== 'transparent') {
-          ctx.fillStyle = options.logoBgColor;
+        const safeBg =
+          options.logoBgColor === 'transparent'
+            ? 'transparent'
+            : safeHex(options.logoBgColor, '#ffffff');
+
+        if (safeBg !== 'transparent') {
+          ctx.fillStyle = safeBg;
           drawShapePath();
           ctx.fill();
         }
@@ -286,7 +339,7 @@ export function processQrLogo(options: {
 
         const imgAspect = (img.naturalWidth || 1) / (img.naturalHeight || 1);
         const pad =
-          options.logoBgColor !== 'transparent'
+          safeBg !== 'transparent'
             ? options.logoBgPadding * (sz / 100)
             : 0;
         const drawArea = sz - pad * 2;
@@ -308,10 +361,16 @@ export function processQrLogo(options: {
         resolve(canvas.toDataURL('image/png'));
       } catch {
         resolve('');
+      } finally {
+        canvas.width = 0;
+        canvas.height = 0;
       }
     };
 
-    img.onerror = () => resolve('');
+    img.onerror = () => {
+      clearHandlers();
+      resolve('');
+    };
     img.src = options.rawLogoUrl;
   });
 }

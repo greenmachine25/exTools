@@ -1,9 +1,11 @@
+import { MAX_QR_PAYLOAD_LENGTH } from '../shared/qr-engine.js';
 import { QrGeneratorUI } from './qr-ui.js';
 
 const root = document.getElementById('qrRoot');
 if (root) {
   const params = new URLSearchParams(window.location.search);
-  const initialData = params.get('data') || 'https://example.com';
+  const raw = (params.get('data') || '').trim().slice(0, MAX_QR_PAYLOAD_LENGTH);
+  const initialData = raw || 'https://example.com';
 
   const ui = new QrGeneratorUI({
     container: root,

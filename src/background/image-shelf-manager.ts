@@ -1,4 +1,5 @@
 import type { ActionExecutionContext } from '../actions/types.js';
+import { generateSecureToken as generateToken } from '../shared/binary.js';
 import type {
   ContentMessage,
   InPageFrameCaptureResponse,
@@ -25,6 +26,10 @@ import type {
   JobProgressUpdate,
 } from '../shared/types.js';
 import { acquireOffscreenLease, ensureOffscreenDocument } from './offscreen-manager.js';
+import {
+  downloadExtensionBlobWithCleanup,
+  sendToFrameWithInject,
+} from './tab-messaging.js';
 
 interface PendingImageRequest {
   resolve: (res: ImageOffscreenResult) => void;
@@ -50,15 +55,6 @@ const LEGACY_SESSION_SHELF_KEY = 'extools_active_shelf_v1';
 const MAX_SHELF_ITEMS = 5;
 const MAX_SESSION_STORE_BASE64_CHARS = 7_200_000; // Keep safely under chrome.storage.session 10 mb quota
 const TAB_COPY_COOLDOWN_MS = 350;
-
-function generateToken(prefix: string): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return `${prefix}_${crypto.randomUUID()}`;
-  }
-  const bytes = new Uint8Array(16);
-  crypto.getRandomValues(bytes);
-  return `${prefix}_${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
-}
 
 export class ImageShelfManager {
   private readonly pendingRequests = new Map<string, PendingImageRequest>();
@@ -180,26 +176,13 @@ export class ImageShelfManager {
     return /^https?:\/\//i.test(url) || /^file:\/\//i.test(url);
   }
 
-  private async sendToFrame(
+  private sendToFrame(
     tabId: number,
     frameId: number,
     message: ContentMessage,
     allowInject = true
   ): Promise<unknown> {
-    try {
-      return await chrome.tabs.sendMessage(tabId, message, { frameId });
-    } catch {
-      if (!allowInject) return null;
-      try {
-        await chrome.scripting.executeScript({
-          target: { tabId, frameIds: [frameId] },
-          files: ['content.js'],
-        });
-        return await chrome.tabs.sendMessage(tabId, message, { frameId });
-      } catch {
-        return null;
-      }
-    }
+    return sendToFrameWithInject(tabId, frameId, message, allowInject);
   }
 
   private async sendToTopFrame(
@@ -314,40 +297,11 @@ export class ImageShelfManager {
         return false;
       }
 
-      const downloadId = await chrome.downloads.download({
-        url: resp.url,
+      await downloadExtensionBlobWithCleanup({
+        blobUrl: resp.url,
         filename,
-        saveAs: false,
+        releaseLease,
       });
-
-      const blobUrl = resp.url;
-      let cleaned = false;
-      let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
-      const cleanup = () => {
-        if (cleaned) return;
-        cleaned = true;
-        if (fallbackTimer !== null) {
-          clearTimeout(fallbackTimer);
-          fallbackTimer = null;
-        }
-        chrome.downloads.onChanged.removeListener(onChanged);
-        void chrome.runtime
-          .sendMessage({ type: 'OFFSCREEN_REVOKE_URL', url: blobUrl } satisfies OffscreenMessage)
-          .catch(() => {})
-          .finally(() => releaseLease());
-      };
-
-      const onChanged = (delta: chrome.downloads.DownloadDelta) => {
-        if (
-          delta.id === downloadId &&
-          delta.state &&
-          (delta.state.current === 'complete' || delta.state.current === 'interrupted')
-        ) {
-          cleanup();
-        }
-      };
-      chrome.downloads.onChanged.addListener(onChanged);
-      fallbackTimer = setTimeout(cleanup, 60000);
 
       return true;
     } catch {

@@ -1,7 +1,7 @@
+import { createGradientSvgShell, createSvgEl } from '../shared/svg.js';
 import { SYSTEM_FONT_FAMILY } from '../shared/theme.js';
 
 const PROMPT_HOST_ID = 'extools-quick-video-prompt-host';
-const SVG_NS = 'http://www.w3.org/2000/svg';
 
 const PROMPT_STYLES = `
   :host {
@@ -212,69 +212,51 @@ export interface QuickVideoPromptInfo {
 }
 
 function createIconSvg(kind: 'play' | 'download' | 'compress'): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('viewBox', '0 0 20 20');
-  svg.setAttribute('fill', 'none');
-
-  const defs = document.createElementNS(SVG_NS, 'defs');
-  const grad = document.createElementNS(SVG_NS, 'linearGradient');
-  const gradId = `extools-qv-grad-${kind}`;
-  grad.setAttribute('id', gradId);
-  grad.setAttribute('x1', '0%');
-  grad.setAttribute('y1', '0%');
-  grad.setAttribute('x2', '100%');
-  grad.setAttribute('y2', '100%');
-
-  const s1 = document.createElementNS(SVG_NS, 'stop');
-  s1.setAttribute('offset', '0%');
-  s1.setAttribute('stop-color', '#a3e635');
-  const s2 = document.createElementNS(SVG_NS, 'stop');
-  s2.setAttribute('offset', '100%');
-  s2.setAttribute('stop-color', kind === 'compress' ? '#a855f7' : '#2dd4bf');
-  grad.appendChild(s1);
-  grad.appendChild(s2);
-  defs.appendChild(grad);
-  svg.appendChild(defs);
+  const { svg, strokeUrl } = createGradientSvgShell(
+    `extools-qv-grad-${kind}`,
+    '#a3e635',
+    kind === 'compress' ? '#a855f7' : '#2dd4bf'
+  );
 
   if (kind === 'play') {
-    const play = document.createElementNS(SVG_NS, 'path');
-    play.setAttribute('d', 'M6.2 4.6L15.4 10L6.2 15.4V4.6Z');
-    play.setAttribute('fill', `url(#${gradId})`);
-    svg.appendChild(play);
+    svg.appendChild(createSvgEl('path', { d: 'M6.2 4.6L15.4 10L6.2 15.4V4.6Z', fill: strokeUrl }));
   } else if (kind === 'download') {
-    const arrow = document.createElementNS(SVG_NS, 'path');
-    arrow.setAttribute('d', 'M10 3.5V12.2M10 12.2L6.6 8.8M10 12.2L13.4 8.8');
-    arrow.setAttribute('stroke', `url(#${gradId})`);
-    arrow.setAttribute('stroke-width', '1.8');
-    arrow.setAttribute('stroke-linecap', 'round');
-    arrow.setAttribute('stroke-linejoin', 'round');
-    svg.appendChild(arrow);
-
-    const tray = document.createElementNS(SVG_NS, 'path');
-    tray.setAttribute(
-      'd',
-      'M4 13.8V15.2C4 16 4.6 16.5 5.4 16.5H14.6C15.4 16.5 16 16 16 15.2V13.8'
+    svg.appendChild(
+      createSvgEl('path', {
+        d: 'M10 3.5V12.2M10 12.2L6.6 8.8M10 12.2L13.4 8.8',
+        stroke: strokeUrl,
+        'stroke-width': '1.8',
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round',
+      })
     );
-    tray.setAttribute('stroke', `url(#${gradId})`);
-    tray.setAttribute('stroke-width', '1.8');
-    tray.setAttribute('stroke-linecap', 'round');
-    svg.appendChild(tray);
+    svg.appendChild(
+      createSvgEl('path', {
+        d: 'M4 13.8V15.2C4 16 4.6 16.5 5.4 16.5H14.6C15.4 16.5 16 16 16 15.2V13.8',
+        stroke: strokeUrl,
+        'stroke-width': '1.8',
+        'stroke-linecap': 'round',
+      })
+    );
   } else {
-    const p1 = document.createElementNS(SVG_NS, 'path');
-    p1.setAttribute('d', 'M4.5 5.5L8.5 9.5M8.5 9.5H5.5M8.5 9.5V6.5');
-    p1.setAttribute('stroke', `url(#${gradId})`);
-    p1.setAttribute('stroke-width', '1.7');
-    p1.setAttribute('stroke-linecap', 'round');
-    p1.setAttribute('stroke-linejoin', 'round');
-    svg.appendChild(p1);
-
-    const p2 = document.createElementNS(SVG_NS, 'path');
-    p2.setAttribute('d', 'M15.5 14.5L11.5 10.5M11.5 10.5H14.5M11.5 10.5V13.5');
-    p2.setAttribute('stroke', `url(#${gradId})`);
-    p2.setAttribute('stroke-width', '1.7');
-    p2.setAttribute('stroke-linecap', 'round');
-    p2.setAttribute('stroke-linejoin', 'round');
-    svg.appendChild(p2);
+    svg.appendChild(
+      createSvgEl('path', {
+        d: 'M4.5 5.5L8.5 9.5M8.5 9.5H5.5M8.5 9.5V6.5',
+        stroke: strokeUrl,
+        'stroke-width': '1.7',
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round',
+      })
+    );
+    svg.appendChild(
+      createSvgEl('path', {
+        d: 'M15.5 14.5L11.5 10.5M11.5 10.5H14.5M11.5 10.5V13.5',
+        stroke: strokeUrl,
+        'stroke-width': '1.7',
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round',
+      })
+    );
   }
 
   return svg;

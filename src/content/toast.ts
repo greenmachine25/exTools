@@ -1,5 +1,6 @@
-import type { JobProgressUpdate } from '../shared/types.js';
+import { createGradientSvgShell, createSvgEl } from '../shared/svg.js';
 import { SYSTEM_FONT_FAMILY } from '../shared/theme.js';
+import type { JobProgressUpdate } from '../shared/types.js';
 
 const HOST_ID = 'extools-toast-host';
 
@@ -212,72 +213,61 @@ const TOAST_STYLES = `
   }
 `;
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
-
 function createGradientSvg(kind: 'spinner' | 'done' | 'error' | 'cancelled'): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('viewBox', '0 0 20 20');
-  svg.setAttribute('fill', 'none');
-
-  const defs = document.createElementNS(SVG_NS, 'defs');
-  const grad = document.createElementNS(SVG_NS, 'linearGradient');
-  const gradId = `cc-tg-${kind}`;
-  grad.setAttribute('id', gradId);
-  grad.setAttribute('x1', '0%');
-  grad.setAttribute('y1', '0%');
-  grad.setAttribute('x2', '100%');
-  grad.setAttribute('y2', '100%');
-
-  const s1 = document.createElementNS(SVG_NS, 'stop');
-  s1.setAttribute('offset', '0%');
-  s1.setAttribute('stop-color', kind === 'error' ? '#f87171' : '#a3e635');
-  const s2 = document.createElementNS(SVG_NS, 'stop');
-  s2.setAttribute('offset', '100%');
-  s2.setAttribute('stop-color', kind === 'error' ? '#fb7185' : '#2dd4bf');
-  grad.appendChild(s1);
-  grad.appendChild(s2);
-  defs.appendChild(grad);
-  svg.appendChild(defs);
+  const { svg, strokeUrl } = createGradientSvgShell(
+    `cc-tg-${kind}`,
+    kind === 'error' ? '#f87171' : '#a3e635',
+    kind === 'error' ? '#fb7185' : '#2dd4bf'
+  );
 
   if (kind === 'spinner') {
     svg.setAttribute('class', 'spinner-svg');
-    const bg = document.createElementNS(SVG_NS, 'circle');
-    bg.setAttribute('cx', '10');
-    bg.setAttribute('cy', '10');
-    bg.setAttribute('r', '7');
-    bg.setAttribute('stroke', 'rgba(255,255,255,0.16)');
-    bg.setAttribute('stroke-width', '2');
-    svg.appendChild(bg);
-
-    const arc = document.createElementNS(SVG_NS, 'path');
-    arc.setAttribute('d', 'M10 3a7 7 0 0 1 7 7');
-    arc.setAttribute('stroke', `url(#${gradId})`);
-    arc.setAttribute('stroke-width', '2.2');
-    arc.setAttribute('stroke-linecap', 'round');
-    svg.appendChild(arc);
+    svg.appendChild(
+      createSvgEl('circle', {
+        cx: '10',
+        cy: '10',
+        r: '7',
+        stroke: 'rgba(255,255,255,0.16)',
+        'stroke-width': '2',
+      })
+    );
+    svg.appendChild(
+      createSvgEl('path', {
+        d: 'M10 3a7 7 0 0 1 7 7',
+        stroke: strokeUrl,
+        'stroke-width': '2.2',
+        'stroke-linecap': 'round',
+      })
+    );
   } else if (kind === 'done') {
-    const path = document.createElementNS(SVG_NS, 'path');
-    path.setAttribute('class', 'check-path');
-    path.setAttribute('d', 'M4.5 10.5L8.2 14.2L15.5 6.5');
-    path.setAttribute('stroke', `url(#${gradId})`);
-    path.setAttribute('stroke-width', '2.2');
-    path.setAttribute('stroke-linecap', 'round');
-    path.setAttribute('stroke-linejoin', 'round');
-    svg.appendChild(path);
+    svg.appendChild(
+      createSvgEl('path', {
+        class: 'check-path',
+        d: 'M4.5 10.5L8.2 14.2L15.5 6.5',
+        stroke: strokeUrl,
+        'stroke-width': '2.2',
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round',
+      })
+    );
   } else if (kind === 'error') {
-    const line = document.createElementNS(SVG_NS, 'path');
-    line.setAttribute('d', 'M10 5.5v5.5M10 14.2v.4');
-    line.setAttribute('stroke', `url(#${gradId})`);
-    line.setAttribute('stroke-width', '2.2');
-    line.setAttribute('stroke-linecap', 'round');
-    svg.appendChild(line);
+    svg.appendChild(
+      createSvgEl('path', {
+        d: 'M10 5.5v5.5M10 14.2v.4',
+        stroke: strokeUrl,
+        'stroke-width': '2.2',
+        'stroke-linecap': 'round',
+      })
+    );
   } else {
-    const cross = document.createElementNS(SVG_NS, 'path');
-    cross.setAttribute('d', 'M6.5 6.5l7 7M13.5 6.5l-7 7');
-    cross.setAttribute('stroke', 'rgba(255,255,255,0.65)');
-    cross.setAttribute('stroke-width', '2');
-    cross.setAttribute('stroke-linecap', 'round');
-    svg.appendChild(cross);
+    svg.appendChild(
+      createSvgEl('path', {
+        d: 'M6.5 6.5l7 7M13.5 6.5l-7 7',
+        stroke: 'rgba(255,255,255,0.65)',
+        'stroke-width': '2',
+        'stroke-linecap': 'round',
+      })
+    );
   }
 
   return svg;

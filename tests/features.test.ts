@@ -247,6 +247,42 @@ describe('QR code styling config & preset sanitization', () => {
       dotType: 'dots',
     });
     expect(sanitizeQrPreset({ id: '' })).toBeNull();
+
+    const { MAX_QR_PAYLOAD_LENGTH } = await import('../src/shared/qr-engine.js');
+    const longOpts = buildQrStylingOptions({
+      size: 320,
+      data: 'x'.repeat(MAX_QR_PAYLOAD_LENGTH + 500),
+      processedLogoUrl: '',
+      errorCorrection: 'M',
+      hideDotsBehindLogo: true,
+      logoSize: 0.25,
+      logoMargin: 4,
+      dotType: 'rounded',
+      isGradient: false,
+      color1: '#a3e635',
+      color2: '#2dd4bf',
+      singleColor: '#ffffff',
+      isRounded: true,
+    });
+    expect(longOpts.data?.length).toBe(MAX_QR_PAYLOAD_LENGTH);
+  });
+
+  it('verifies shared binary, token, and hex-to-RGB helpers', async () => {
+    const { base64ToUint8Array, generateSecureToken, hexToRgbString } = await import(
+      '../src/shared/binary.js'
+    );
+
+    const bytes = base64ToUint8Array(btoa('exTools'));
+    expect(new TextDecoder().decode(bytes)).toBe('exTools');
+
+    const t1 = generateSecureToken('qr');
+    const t2 = generateSecureToken('qr');
+    expect(t1.startsWith('qr_')).toBe(true);
+    expect(t1).not.toBe(t2);
+
+    expect(hexToRgbString('#a3e635')).toBe('rgb(163, 230, 53)');
+    expect(hexToRgbString('invalid')).toBe('');
   });
 });
+
 

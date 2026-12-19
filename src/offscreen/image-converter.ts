@@ -115,13 +115,28 @@ async function decodeToCanvas(
   }
 
   const objectUrl = URL.createObjectURL(blob);
+  const img = new Image();
+  img.decoding = 'async';
+  img.referrerPolicy = 'no-referrer';
   try {
-    const img = new Image();
-    img.decoding = 'async';
-    img.referrerPolicy = 'no-referrer';
     await new Promise<void>((resolve, reject) => {
-      img.onload = () => resolve();
-      img.onerror = () => reject(new Error('Could not decode image data'));
+      const timer = window.setTimeout(() => {
+        img.onload = null;
+        img.onerror = null;
+        reject(new Error('Timed out decoding image data'));
+      }, 15_000);
+      img.onload = () => {
+        window.clearTimeout(timer);
+        img.onload = null;
+        img.onerror = null;
+        resolve();
+      };
+      img.onerror = () => {
+        window.clearTimeout(timer);
+        img.onload = null;
+        img.onerror = null;
+        reject(new Error('Could not decode image data'));
+      };
       img.src = objectUrl;
     });
     const rawW = img.naturalWidth || img.width || 512;
@@ -131,12 +146,18 @@ async function decodeToCanvas(
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('2d canvas unavailable');
+    if (!ctx) {
+      canvas.width = 0;
+      canvas.height = 0;
+      throw new Error('2d canvas unavailable');
+    }
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(img, 0, 0, width, height);
     return { canvas, width, height };
   } finally {
+    img.onload = null;
+    img.onerror = null;
     URL.revokeObjectURL(objectUrl);
   }
 }
@@ -172,30 +193,25 @@ export async function convertImageBlobToPng(blob: Blob): Promise<ConvertedPngRes
   }
 
   const { canvas, width, height } = await decodeToCanvas(blob);
-
-  const pngBlob = await new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob((out) => {
-      if (out) resolve(out);
-      else reject(new Error('Failed to encode png'));
-    }, 'image/png');
-  });
-
-  canvas.width = 0;
-  canvas.height = 0;
-
-  const pngBytes = new Uint8Array(await pngBlob.arrayBuffer());
-  return {
-    pngBase64: bytesToBase64(pngBytes),
-    width,
-    height,
-    bytes: pngBytes.byteLength,
-    fingerprint: computeFastFingerprint(pngBytes),
-  };
+  try {
+    const pngBlob = await encodeCanvasBlob(canvas, 'image/png');
+    const pngBytes = new Uint8Array(await pngBlob.arrayBuffer());
+    return {
+      pngBase64: bytesToBase64(pngBytes),
+      width,
+      height,
+      bytes: pngBytes.byteLength,
+      fingerprint: computeFastFingerprint(pngBytes),
+    };
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
 }
 
 /**
  * Fetches an http(s) image safely with scoped credentials, SSRF redirect checks,
- * no-referrer privacy, MIME checks, and a 50 mb ceiling.
+ * no-referrer privacy, MIME checks, timeout abort, and a 50 mb ceiling.
  */
 export async function fetchImageBlob(
   imageUrl: string,
@@ -206,66 +222,77 @@ export async function fetchImageBlob(
     throw new Error('Blocked unsafe or private network image url');
   }
 
-  const resp = await fetch(imageUrl, {
-    credentials: includeCredentials ? 'include' : 'omit',
-    referrerPolicy: includeCredentials ? 'strict-origin-when-cross-origin' : 'no-referrer',
-    redirect: 'follow',
-  });
-  if (!resp.ok) {
-    throw new Error(`HTTP ${resp.status} while fetching image`);
-  }
-  if (resp.url && !isSafeFetchTarget(resp.url, allowPrivateNetwork)) {
-    throw new Error('Blocked redirect to unsafe or private network url');
-  }
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), 30_000);
 
-  const contentType = resp.headers.get('content-type');
-  if (!isAllowedImageContentType(contentType)) {
-    throw new Error(`Refused non-image content type (${contentType})`);
-  }
-
-  const lenHeader = resp.headers.get('content-length');
-  if (lenHeader) {
-    const declared = Number(lenHeader);
-    if (Number.isFinite(declared) && declared > MAX_FETCH_IMAGE_BYTES) {
-      throw new Error(
-        `Image exceeds maximum size (${formatBytes(MAX_FETCH_IMAGE_BYTES)})`
-      );
+  try {
+    const resp = await fetch(imageUrl, {
+      credentials: includeCredentials ? 'include' : 'omit',
+      referrerPolicy: includeCredentials ? 'strict-origin-when-cross-origin' : 'no-referrer',
+      redirect: 'follow',
+      signal: controller.signal,
+    });
+    if (!resp.ok) {
+      throw new Error(`HTTP ${resp.status} while fetching image`);
     }
-  }
-
-  if (!resp.body) {
-    const blob = await resp.blob();
-    if (blob.size > MAX_FETCH_IMAGE_BYTES) {
-      throw new Error(
-        `Image exceeds maximum size (${formatBytes(MAX_FETCH_IMAGE_BYTES)})`
-      );
+    if (resp.url && !isSafeFetchTarget(resp.url, allowPrivateNetwork)) {
+      controller.abort();
+      throw new Error('Blocked redirect to unsafe or private network url');
     }
-    return blob;
-  }
 
-  const reader = resp.body.getReader();
-  const chunks: Uint8Array<ArrayBuffer>[] = [];
-  let total = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (value) {
-      total += value.byteLength;
-      if (total > MAX_FETCH_IMAGE_BYTES) {
-        await reader.cancel();
+    const contentType = resp.headers.get('content-type');
+    if (!isAllowedImageContentType(contentType)) {
+      controller.abort();
+      throw new Error(`Refused non-image content type (${contentType})`);
+    }
+
+    const lenHeader = resp.headers.get('content-length');
+    if (lenHeader) {
+      const declared = Number(lenHeader);
+      if (Number.isFinite(declared) && declared > MAX_FETCH_IMAGE_BYTES) {
+        controller.abort();
         throw new Error(
           `Image exceeds maximum size (${formatBytes(MAX_FETCH_IMAGE_BYTES)})`
         );
       }
-      chunks.push(new Uint8Array(value));
     }
-  }
 
-  const mime =
-    contentType && contentType.toLowerCase().startsWith('image/')
-      ? contentType.split(';')[0].trim()
-      : 'image/png';
-  return new Blob(chunks, { type: mime });
+    if (!resp.body) {
+      const blob = await resp.blob();
+      if (blob.size > MAX_FETCH_IMAGE_BYTES) {
+        throw new Error(
+          `Image exceeds maximum size (${formatBytes(MAX_FETCH_IMAGE_BYTES)})`
+        );
+      }
+      return blob;
+    }
+
+    const reader = resp.body.getReader();
+    const chunks: Uint8Array<ArrayBuffer>[] = [];
+    let total = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        total += value.byteLength;
+        if (total > MAX_FETCH_IMAGE_BYTES) {
+          await reader.cancel();
+          throw new Error(
+            `Image exceeds maximum size (${formatBytes(MAX_FETCH_IMAGE_BYTES)})`
+          );
+        }
+        chunks.push(new Uint8Array(value));
+      }
+    }
+
+    const mime =
+      contentType && contentType.toLowerCase().startsWith('image/')
+        ? contentType.split(';')[0].trim()
+        : 'image/png';
+    return new Blob(chunks, { type: mime });
+  } finally {
+    window.clearTimeout(timeoutId);
+  }
 }
 
 export interface ConvertedImageResult extends ConvertedPngResult {
@@ -353,9 +380,13 @@ export async function convertImageBlobToFormat(
   }
 
   const { canvas, width, height } = await decodeToCanvas(blob);
-  const matted = drawScaledCanvas(canvas, width, height, true);
-  canvas.width = 0;
-  canvas.height = 0;
+  let matted: HTMLCanvasElement;
+  try {
+    matted = drawScaledCanvas(canvas, width, height, true);
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
 
   try {
     const jpgBlob = await encodeCanvasBlob(matted, 'image/jpeg', jpgQuality);
@@ -475,20 +506,32 @@ export async function captureVideoFrameBlobToPng(
 
   try {
     await new Promise<void>((resolve, reject) => {
-      const timer = window.setTimeout(() => reject(new Error('Timed out loading video frame')), 15000);
-      const done = () => {
+      let settled = false;
+      const cleanup = () => {
         window.clearTimeout(timer);
+        video.removeEventListener('loadeddata', onLoaded);
+        video.removeEventListener('error', onError);
+      };
+      const onLoaded = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
         resolve();
       };
-      video.addEventListener('loadeddata', done, { once: true });
-      video.addEventListener(
-        'error',
-        () => {
-          window.clearTimeout(timer);
-          reject(new Error('Could not decode video frame'));
-        },
-        { once: true }
-      );
+      const onError = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(new Error('Could not decode video frame'));
+      };
+      const timer = window.setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(new Error('Timed out loading video frame'));
+      }, 15000);
+      video.addEventListener('loadeddata', onLoaded, { once: true });
+      video.addEventListener('error', onError, { once: true });
     });
 
     const safeDur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
@@ -516,22 +559,24 @@ export async function captureVideoFrameBlobToPng(
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('2d canvas unavailable');
-    ctx.drawImage(video, 0, 0, width, height);
+    try {
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('2d canvas unavailable');
+      ctx.drawImage(video, 0, 0, width, height);
 
-    const pngBlob = await encodeCanvasBlob(canvas, 'image/png');
-    canvas.width = 0;
-    canvas.height = 0;
-
-    const pngBytes = new Uint8Array(await pngBlob.arrayBuffer());
-    return {
-      pngBase64: bytesToBase64(pngBytes),
-      width,
-      height,
-      bytes: pngBytes.byteLength,
-      fingerprint: computeFastFingerprint(pngBytes),
-    };
+      const pngBlob = await encodeCanvasBlob(canvas, 'image/png');
+      const pngBytes = new Uint8Array(await pngBlob.arrayBuffer());
+      return {
+        pngBase64: bytesToBase64(pngBytes),
+        width,
+        height,
+        bytes: pngBytes.byteLength,
+        fingerprint: computeFastFingerprint(pngBytes),
+      };
+    } finally {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
   } finally {
     video.pause();
     video.removeAttribute('src');

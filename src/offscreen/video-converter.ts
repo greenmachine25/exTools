@@ -80,6 +80,9 @@ async function loadVideoElement(blob: Blob): Promise<{
     }
     return { video, objectUrl };
   } catch (err) {
+    video.pause();
+    video.removeAttribute('src');
+    video.load();
     URL.revokeObjectURL(objectUrl);
     throw err;
   }
@@ -243,6 +246,11 @@ async function runStreamingPass(
       backend,
     };
   } finally {
+    // Prevent unhandled rejections if the worker pool is disposed while frames are still queued
+    for (const item of inFlight) {
+      item.promise.catch(() => {});
+    }
+    inFlight.length = 0;
     extractor.dispose();
   }
 }

@@ -1,4 +1,7 @@
+import { hexToRgbString } from '../shared/binary.js';
 import { SYSTEM_FONT_FAMILY } from '../shared/theme.js';
+
+export { hexToRgbString };
 
 const PICKER_HOST_ID = 'extools-eyedropper-host';
 
@@ -13,15 +16,6 @@ interface EyeDropperConstructor {
 function getEyeDropperCtor(): EyeDropperConstructor | null {
   const ctor = (window as unknown as { EyeDropper?: EyeDropperConstructor }).EyeDropper;
   return typeof ctor === 'function' ? ctor : null;
-}
-
-export function hexToRgbString(hex: string): string {
-  const clean = hex.replace(/^#/, '');
-  if (!/^[0-9a-f]{6}$/i.test(clean)) return '';
-  const r = parseInt(clean.slice(0, 2), 16);
-  const g = parseInt(clean.slice(2, 4), 16);
-  const b = parseInt(clean.slice(4, 6), 16);
-  return `rgb(${r}, ${g}, ${b})`;
 }
 
 const PICKER_STYLES = `

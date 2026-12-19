@@ -1,4 +1,6 @@
+import { base64ToBlob } from '../shared/binary.js';
 import { formatBytes } from '../shared/storage.js';
+import { createGradientSvgShell, createSvgEl } from '../shared/svg.js';
 import { SYSTEM_FONT_FAMILY } from '../shared/theme.js';
 import type { ImageShelfPayload, ImageShelfState } from '../shared/types.js';
 
@@ -344,67 +346,30 @@ const DOCK_STYLES = `
   }
 `;
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
-
 function createImageIconSvg(): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('viewBox', '0 0 20 20');
-  svg.setAttribute('fill', 'none');
-
-  const defs = document.createElementNS(SVG_NS, 'defs');
-  const grad = document.createElementNS(SVG_NS, 'linearGradient');
-  grad.setAttribute('id', 'cc-dock-grad');
-  grad.setAttribute('x1', '0%');
-  grad.setAttribute('y1', '0%');
-  grad.setAttribute('x2', '100%');
-  grad.setAttribute('y2', '100%');
-
-  const s1 = document.createElementNS(SVG_NS, 'stop');
-  s1.setAttribute('offset', '0%');
-  s1.setAttribute('stop-color', '#a3e635');
-  const s2 = document.createElementNS(SVG_NS, 'stop');
-  s2.setAttribute('offset', '100%');
-  s2.setAttribute('stop-color', '#2dd4bf');
-  grad.appendChild(s1);
-  grad.appendChild(s2);
-  defs.appendChild(grad);
-  svg.appendChild(defs);
-
-  const rect = document.createElementNS(SVG_NS, 'rect');
-  rect.setAttribute('x', '2.5');
-  rect.setAttribute('y', '3.5');
-  rect.setAttribute('width', '15');
-  rect.setAttribute('height', '13');
-  rect.setAttribute('rx', '2.5');
-  rect.setAttribute('stroke', 'url(#cc-dock-grad)');
-  rect.setAttribute('stroke-width', '1.7');
-  svg.appendChild(rect);
-
-  const dot = document.createElementNS(SVG_NS, 'circle');
-  dot.setAttribute('cx', '7');
-  dot.setAttribute('cy', '7.8');
-  dot.setAttribute('r', '1.3');
-  dot.setAttribute('fill', 'url(#cc-dock-grad)');
-  svg.appendChild(dot);
-
-  const path = document.createElementNS(SVG_NS, 'path');
-  path.setAttribute('d', 'M4.5 14L8.2 10.4L10.8 12.8L13.2 10.6L16 14');
-  path.setAttribute('stroke', 'url(#cc-dock-grad)');
-  path.setAttribute('stroke-width', '1.6');
-  path.setAttribute('stroke-linecap', 'round');
-  path.setAttribute('stroke-linejoin', 'round');
-  svg.appendChild(path);
-
+  const { svg, strokeUrl } = createGradientSvgShell('cc-dock-grad');
+  svg.appendChild(
+    createSvgEl('rect', {
+      x: '2.5',
+      y: '3.5',
+      width: '15',
+      height: '13',
+      rx: '2.5',
+      stroke: strokeUrl,
+      'stroke-width': '1.7',
+    })
+  );
+  svg.appendChild(createSvgEl('circle', { cx: '7', cy: '7.8', r: '1.3', fill: strokeUrl }));
+  svg.appendChild(
+    createSvgEl('path', {
+      d: 'M4.5 14L8.2 10.4L10.8 12.8L13.2 10.6L16 14',
+      stroke: strokeUrl,
+      'stroke-width': '1.6',
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+    })
+  );
   return svg;
-}
-
-function base64ToPngBlob(base64: string): Blob {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return new Blob([bytes], { type: 'image/png' });
 }
 
 interface HydratedDockItem {
@@ -424,6 +389,7 @@ export class ImageDockManager {
   private dismissing = false;
   private wheelResetTimer: number | null = null;
   private closeTimer: number | null = null;
+  private copyBtnTimer: number | null = null;
   private readonly onPageHideBound: () => void;
 
   constructor(
@@ -459,7 +425,9 @@ export class ImageDockManager {
       !this.dismissing
     ) {
       if (writeToClipboard) {
-        void this.tryCopyBlobToClipboard(base64ToPngBlob(activePayload.pngBase64));
+        void this.tryCopyBlobToClipboard(
+          base64ToBlob(activePayload.pngBase64, 'image/png', 'image/png')
+        );
       }
       return;
     }
@@ -467,7 +435,7 @@ export class ImageDockManager {
     this.cleanupLocalDom();
 
     const hydrated: HydratedDockItem[] = items.map((payload) => {
-      const blob = base64ToPngBlob(payload.pngBase64);
+      const blob = base64ToBlob(payload.pngBase64, 'image/png', 'image/png');
       const file = new File([blob], payload.filename, { type: 'image/png' });
       const blobUrl = URL.createObjectURL(blob);
       this.blobUrls.push(blobUrl);
@@ -626,9 +594,14 @@ export class ImageDockManager {
     copyBtn.textContent = 'Copy';
     copyBtn.addEventListener('click', () => {
       void this.tryCopyBlobToClipboard(active.blob).then((ok) => {
+        if (!copyBtn.isConnected) return;
         copyBtn.textContent = ok ? 'Copied' : 'Copy';
-        window.setTimeout(() => {
-          copyBtn.textContent = 'Copy';
+        if (this.copyBtnTimer !== null) {
+          window.clearTimeout(this.copyBtnTimer);
+        }
+        this.copyBtnTimer = window.setTimeout(() => {
+          this.copyBtnTimer = null;
+          if (copyBtn.isConnected) copyBtn.textContent = 'Copy';
         }, 1400);
       });
     });
@@ -870,6 +843,10 @@ export class ImageDockManager {
     if (this.wheelResetTimer !== null) {
       window.clearTimeout(this.wheelResetTimer);
       this.wheelResetTimer = null;
+    }
+    if (this.copyBtnTimer !== null) {
+      window.clearTimeout(this.copyBtnTimer);
+      this.copyBtnTimer = null;
     }
     for (const url of this.blobUrls) {
       try {

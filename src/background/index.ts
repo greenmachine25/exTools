@@ -6,6 +6,7 @@ import {
   type ContentMessage,
   type PopupStateResponse,
 } from '../shared/messages.js';
+import { MAX_QR_PAYLOAD_LENGTH } from '../shared/qr-engine.js';
 import {
   isExtensionOwnSender,
   isOffscreenSender,
@@ -23,6 +24,7 @@ import {
 import { cleanTrackingUrl } from '../shared/url-cleaner.js';
 import { ImageShelfManager } from './image-shelf-manager.js';
 import { GifJobManager } from './job-manager.js';
+import { sendToFrameWithInject } from './tab-messaging.js';
 
 const jobManager = new GifJobManager();
 const imageShelfManager = new ImageShelfManager();
@@ -32,19 +34,7 @@ async function sendToTopFrameWithInject(
   tabId: number,
   message: ContentMessage
 ): Promise<void> {
-  try {
-    await chrome.tabs.sendMessage(tabId, message, { frameId: 0 });
-  } catch {
-    try {
-      await chrome.scripting.executeScript({
-        target: { tabId, frameIds: [0] },
-        files: ['content.js'],
-      });
-      await chrome.tabs.sendMessage(tabId, message, { frameId: 0 });
-    } catch {
-      // Tab may not allow scripting (e.g., chrome:// pages)
-    }
-  }
+  await sendToFrameWithInject(tabId, 0, message, true);
 }
 
 async function handleCopyCleanLink(ctx: ActionExecutionContext): Promise<void> {
@@ -82,7 +72,7 @@ async function openQrGeneratorForTab(
   tabId?: number,
   initialData?: string
 ): Promise<void> {
-  const payload = (initialData || '').trim();
+  const payload = (initialData || '').trim().slice(0, MAX_QR_PAYLOAD_LENGTH);
   const safePayload =
     payload && !/^(chrome|chrome-extension|edge|about):/i.test(payload)
       ? payload
@@ -297,15 +287,16 @@ chrome.runtime.onMessage.addListener(
         const frameId = sender.frameId ?? 0;
         const pageUrl = sender.url ?? sender.tab?.url ?? '';
         const mode = rawMessage.mode === 'capped' ? 'capped' : 'standard';
-        void getSettings().then((settings) =>
-          jobManager.startInstantConversionFromTab(
+        void getSettings().then((settings) => {
+          if (!settings.enableCtrlRightClick) return;
+          return jobManager.startInstantConversionFromTab(
             tabId,
             frameId,
             pageUrl,
             settings,
             mode
-          )
-        );
+          );
+        });
         return false;
       }
 

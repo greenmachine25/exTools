@@ -1,3 +1,4 @@
+import { blobToBase64 } from '../shared/binary.js';
 import {
   isAllowedVideoContentType,
   isSameOriginUrl,
@@ -131,12 +132,12 @@ function capturePreviewThumbnail(video: HTMLVideoElement): string | undefined {
   if (video.readyState < 2 || video.videoWidth === 0 || video.videoHeight === 0) {
     return undefined;
   }
+  const canvas = document.createElement('canvas');
   try {
     const maxThumbW = 320;
     const scale = Math.min(1, maxThumbW / video.videoWidth);
     const w = Math.max(2, Math.round(video.videoWidth * scale));
     const h = Math.max(2, Math.round(video.videoHeight * scale));
-    const canvas = document.createElement('canvas');
     canvas.width = w;
     canvas.height = h;
     const ctx = canvas.getContext('2d');
@@ -146,6 +147,9 @@ function capturePreviewThumbnail(video: HTMLVideoElement): string | undefined {
   } catch {
     // Cross-origin tainted video canvas; safe to omit preview
     return undefined;
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
   }
 }
 
@@ -217,6 +221,7 @@ export async function captureVideoFrameInPage(
     };
   }
 
+  const canvas = document.createElement('canvas');
   try {
     const maxDim = 4096;
     const rawW = video.videoWidth;
@@ -225,7 +230,6 @@ export async function captureVideoFrameInPage(
     const width = Math.max(1, Math.round(rawW * scale));
     const height = Math.max(1, Math.round(rawH * scale));
 
-    const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext('2d');
@@ -237,8 +241,6 @@ export async function captureVideoFrameInPage(
     const pngBlob = await new Promise<Blob | null>((resolve) =>
       canvas.toBlob((out) => resolve(out), 'image/png')
     );
-    canvas.width = 0;
-    canvas.height = 0;
 
     if (!pngBlob) {
       return {
@@ -270,20 +272,10 @@ export async function captureVideoFrameInPage(
       tainted: true,
       error: 'Video canvas is cross-origin protected.',
     };
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
   }
-}
-
-function blobToBase64(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      const result = typeof reader.result === 'string' ? reader.result : '';
-      const commaIdx = result.indexOf(',');
-      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
-    };
-    reader.onerror = () => reject(new Error('Failed to read captured video bytes'));
-    reader.readAsDataURL(blob);
-  });
 }
 
 function getSupportedRecorderMimeType(): string {
@@ -387,12 +379,33 @@ export async function captureVideoInPage(
   let cancelled = false;
   let recorder: MediaRecorder | null = null;
   let stopTimer: number | null = null;
+  let activeStream: MediaStream | null = null;
+
+  const stopStreamTracks = () => {
+    if (!activeStream) return;
+    for (const track of activeStream.getTracks()) {
+      try {
+        track.stop();
+      } catch {
+        // Ignore already stopped tracks
+      }
+    }
+    activeStream = null;
+  };
 
   const cleanupVideoState = () => {
     if (stopTimer !== null) {
       window.clearTimeout(stopTimer);
       stopTimer = null;
     }
+    if (recorder && recorder.state !== 'inactive') {
+      try {
+        recorder.stop();
+      } catch {
+        // Ignore already stopped recorder
+      }
+    }
+    stopStreamTracks();
     video.loop = origLoop;
     video.muted = origMuted;
     try {
@@ -426,19 +439,10 @@ export async function captureVideoInPage(
     });
 
     const stream = captureFn.call(video);
+    activeStream = stream;
     const videoTracks = stream.getVideoTracks();
-    const stopStreamTracks = () => {
-      for (const track of stream.getTracks()) {
-        try {
-          track.stop();
-        } catch {
-          // Ignore already stopped tracks
-        }
-      }
-    };
 
     if (videoTracks.length === 0) {
-      stopStreamTracks();
       cleanupVideoState();
       return {
         ok: false,
@@ -476,10 +480,6 @@ export async function captureVideoInPage(
 
     activeCaptures.set(jobId, () => {
       cancelled = true;
-      if (recorder && recorder.state !== 'inactive') {
-        recorder.stop();
-      }
-      stopStreamTracks();
       cleanupVideoState();
     });
 
@@ -507,7 +507,6 @@ export async function captureVideoInPage(
 
     const recordedBlob = await recordedPromise;
     activeCaptures.delete(jobId);
-    stopStreamTracks();
     cleanupVideoState();
 
     if (recordedBlob.size === 0) {

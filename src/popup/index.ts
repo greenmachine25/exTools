@@ -1,3 +1,4 @@
+import { hexToRgbString } from '../shared/binary.js';
 import type { BackgroundMessage, PopupStateResponse } from '../shared/messages.js';
 import { formatBytes } from '../shared/storage.js';
 import type {
@@ -35,19 +36,11 @@ interface EyeDropperCtor {
   new (): { open(): Promise<{ sRGBHex: string }> };
 }
 
-function hexToRgb(hex: string): string {
-  const clean = hex.replace(/^#/, '');
-  if (!/^[0-9a-f]{6}$/i.test(clean)) return '';
-  const r = parseInt(clean.slice(0, 2), 16);
-  const g = parseInt(clean.slice(2, 4), 16);
-  const b = parseInt(clean.slice(4, 6), 16);
-  return `rgb(${r}, ${g}, ${b})`;
-}
-
 function flashStatus(text: string): void {
   saveStatusEl.textContent = text;
   if (statusTimer !== null) window.clearTimeout(statusTimer);
   statusTimer = window.setTimeout(() => {
+    statusTimer = null;
     saveStatusEl.textContent = 'Ready';
   }, 1800);
 }
@@ -206,9 +199,13 @@ async function updateSettings(patch: Partial<ExtensionSettings>): Promise<void> 
 
 function bindEvents(): void {
   openQrBtn.addEventListener('click', () => {
-    void sendBg({ type: 'OPEN_QR_GENERATOR' }).then(() => {
-      window.close();
-    });
+    void sendBg({ type: 'OPEN_QR_GENERATOR' })
+      .then(() => {
+        window.close();
+      })
+      .catch(() => {
+        flashStatus('Could not open QR generator');
+      });
   });
 
   pickColorBtn.addEventListener('click', () => {
@@ -221,7 +218,7 @@ function bindEvents(): void {
       try {
         const res = await new Ctor().open();
         const hex = res.sRGBHex.trim().toLowerCase();
-        const rgb = hexToRgb(hex);
+        const rgb = hexToRgbString(hex);
         await navigator.clipboard?.writeText(hex).catch(() => {});
         const saved = await sendBg<{ ok: boolean; recentColors?: RecentColorRecord[] }>({
           type: 'COLOR_PICKED',
@@ -278,11 +275,21 @@ function bindEvents(): void {
   enableVideoDropZoneEl.addEventListener('change', syncAllSettings);
   enableCtrlRightClickEl.addEventListener('change', syncAllSettings);
 
+  let resetClicked = false;
   resetBtn.addEventListener('mousedown', () => {
     resetting = true;
+    resetClicked = false;
   });
+  const releaseResetLock = () => {
+    if (!resetClicked) {
+      resetting = false;
+    }
+  };
+  resetBtn.addEventListener('mouseleave', releaseResetLock);
+  resetBtn.addEventListener('blur', releaseResetLock);
 
   resetBtn.addEventListener('click', () => {
+    resetClicked = true;
     resetting = true;
     void (async () => {
       try {
@@ -296,9 +303,21 @@ function bindEvents(): void {
         flashStatus('Reset to defaults');
       } finally {
         resetting = false;
+        resetClicked = false;
       }
     })();
   });
+
+  window.addEventListener(
+    'pagehide',
+    () => {
+      if (statusTimer !== null) {
+        window.clearTimeout(statusTimer);
+        statusTimer = null;
+      }
+    },
+    { once: true }
+  );
 }
 
 async function init(): Promise<void> {

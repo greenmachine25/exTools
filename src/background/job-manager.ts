@@ -1,4 +1,5 @@
 import type { ActionExecutionContext } from '../actions/types.js';
+import { generateSecureToken } from '../shared/binary.js';
 import type {
   ContentMessage,
   InPageCaptureResponse,
@@ -27,6 +28,10 @@ import type {
   VideoTargetMetadata,
 } from '../shared/types.js';
 import { acquireOffscreenLease, ensureOffscreenDocument } from './offscreen-manager.js';
+import {
+  downloadExtensionBlobWithCleanup,
+  sendToFrameWithInject,
+} from './tab-messaging.js';
 
 interface ActiveJob {
   jobId: string;
@@ -50,15 +55,6 @@ interface PendingModalSession {
   expiresAt: number;
 }
 
-function generateSecureToken(prefix: string): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return `${prefix}_${crypto.randomUUID()}`;
-  }
-  const bytes = new Uint8Array(16);
-  crypto.getRandomValues(bytes);
-  return `${prefix}_${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
-}
-
 export class GifJobManager {
   private readonly jobs = new Map<string, ActiveJob>();
   private readonly pendingModals = new Map<string, PendingModalSession>();
@@ -72,25 +68,12 @@ export class GifJobManager {
     }
   }
 
-  private async sendToTab(
+  private sendToTab(
     tabId: number,
     frameId: number,
     message: ContentMessage
   ): Promise<unknown> {
-    try {
-      return await chrome.tabs.sendMessage(tabId, message, { frameId });
-    } catch {
-      // Content script might not be injected yet (e.g., tab was open before extension reload)
-      try {
-        await chrome.scripting.executeScript({
-          target: { tabId, frameIds: [frameId] },
-          files: ['content.js'],
-        });
-        return await chrome.tabs.sendMessage(tabId, message, { frameId });
-      } catch {
-        return null;
-      }
-    }
+    return sendToFrameWithInject(tabId, frameId, message, true);
   }
 
   private async sendToOffscreen(message: OffscreenMessage): Promise<void> {
@@ -606,42 +589,12 @@ export class GifJobManager {
 
     let leaseHandedToDownload = false;
     try {
-      const downloadId = await chrome.downloads.download({
-        url: payload.downloadUrl,
+      await downloadExtensionBlobWithCleanup({
+        blobUrl: payload.downloadUrl,
         filename: safeFilename,
-        saveAs: false,
+        releaseLease: job.releaseLease,
       });
-
       leaseHandedToDownload = true;
-      let cleaned = false;
-      let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
-      const revokeLater = () => {
-        if (cleaned) return;
-        cleaned = true;
-        if (fallbackTimer !== null) {
-          clearTimeout(fallbackTimer);
-          fallbackTimer = null;
-        }
-        chrome.downloads.onChanged.removeListener(onChanged);
-        void this.sendToOffscreen({
-          type: 'OFFSCREEN_REVOKE_URL',
-          url: payload.downloadUrl,
-        })
-          .catch(() => {})
-          .finally(() => job.releaseLease());
-      };
-
-      const onChanged = (delta: chrome.downloads.DownloadDelta) => {
-        if (
-          delta.id === downloadId &&
-          delta.state &&
-          (delta.state.current === 'complete' || delta.state.current === 'interrupted')
-        ) {
-          revokeLater();
-        }
-      };
-      chrome.downloads.onChanged.addListener(onChanged);
-      fallbackTimer = setTimeout(revokeLater, 60000);
 
       await addRecentJob({
         id: payload.jobId,

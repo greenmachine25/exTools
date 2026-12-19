@@ -4,6 +4,7 @@ import {
   scaleDimensions,
 } from '../offscreen/size-planner.js';
 import { formatBytes } from '../shared/storage.js';
+import { createGradientSvgShell, createSvgEl } from '../shared/svg.js';
 import type {
   ExtensionSettings,
   GifConversionOptions,
@@ -444,37 +445,9 @@ const MODAL_STYLES = `
   }
 `;
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
-
 function createPlayIconSvg(): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('viewBox', '0 0 20 20');
-  svg.setAttribute('fill', 'none');
-
-  const defs = document.createElementNS(SVG_NS, 'defs');
-  const grad = document.createElementNS(SVG_NS, 'linearGradient');
-  grad.setAttribute('id', 'cc-modal-grad');
-  grad.setAttribute('x1', '0%');
-  grad.setAttribute('y1', '0%');
-  grad.setAttribute('x2', '100%');
-  grad.setAttribute('y2', '100%');
-
-  const s1 = document.createElementNS(SVG_NS, 'stop');
-  s1.setAttribute('offset', '0%');
-  s1.setAttribute('stop-color', '#a3e635');
-  const s2 = document.createElementNS(SVG_NS, 'stop');
-  s2.setAttribute('offset', '100%');
-  s2.setAttribute('stop-color', '#2dd4bf');
-  grad.appendChild(s1);
-  grad.appendChild(s2);
-  defs.appendChild(grad);
-  svg.appendChild(defs);
-
-  const play = document.createElementNS(SVG_NS, 'path');
-  play.setAttribute('d', 'M6.5 4.8L15.2 10L6.5 15.2V4.8Z');
-  play.setAttribute('fill', 'url(#cc-modal-grad)');
-  svg.appendChild(play);
-
+  const { svg, strokeUrl } = createGradientSvgShell('cc-modal-grad');
+  svg.appendChild(createSvgEl('path', { d: 'M6.5 4.8L15.2 10L6.5 15.2V4.8Z', fill: strokeUrl }));
   return svg;
 }
 

@@ -1,3 +1,4 @@
+import { base64ToBlob as decodeBase64Blob, base64ToUint8Array } from '../shared/binary.js';
 import type { BackgroundMessage, OffscreenMessage } from '../shared/messages.js';
 import {
   isAllowedVideoContentType,
@@ -21,6 +22,8 @@ import { convertVideoBlobToGif } from './video-converter.js';
 const STREAM_INACTIVITY_TTL_MS = 60_000;
 const CANCEL_TOKEN_TTL_MS = 60_000;
 const BLOB_URL_SAFETY_TTL_MS = 5 * 60_000;
+const MAX_INCOMING_STREAMS = 3;
+const MAX_STREAM_CHUNK_BASE64_CHARS = 8 * 1024 * 1024;
 
 const cancelledJobs = new Map<string, ReturnType<typeof setTimeout>>();
 const activeFetchControllers = new Map<string, AbortController>();
@@ -89,16 +92,6 @@ function revokeTrackedBlobUrl(url: string): void {
   }
 }
 
-function base64ToUint8Array(base64: string): Uint8Array<ArrayBuffer> {
-  const binary = atob(base64);
-  const len = binary.length;
-  const bytes = new Uint8Array(len);
-  for (let i = 0; i < len; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes;
-}
-
 function sendToBackground(msg: BackgroundMessage): void {
   chrome.runtime.sendMessage(msg).catch(() => {
     // Background may temporarily cycle; ignore benign channel errors
@@ -116,17 +109,7 @@ function base64ToBlob(base64: string, mimeType: string, fallbackMime = 'video/we
   if (base64.length > MAX_INPAGE_BASE64_CHARS) {
     throw new Error('Captured media exceeds maximum safe memory limit.');
   }
-  const binary = atob(base64);
-  const len = binary.length;
-  const bytes = new Uint8Array(len);
-  for (let i = 0; i < len; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  const safeMime =
-    mimeType && (mimeType.startsWith('video/') || mimeType.startsWith('image/'))
-      ? mimeType
-      : fallbackMime;
-  return new Blob([bytes], { type: safeMime });
+  return decodeBase64Blob(base64, mimeType, fallbackMime);
 }
 
 async function runConversionJob(
@@ -340,6 +323,14 @@ chrome.runtime.onMessage.addListener(
           return false;
         }
         clearIncomingStream(jobId);
+        if (incomingVideoStreams.size >= MAX_INCOMING_STREAMS) {
+          sendToBackground({
+            type: 'OFFSCREEN_JOB_ERROR',
+            jobId,
+            error: 'Too many simultaneous video uploads in progress.',
+          });
+          return false;
+        }
         const inactivityTimer = setTimeout(() => {
           incomingVideoStreams.delete(jobId);
         }, STREAM_INACTIVITY_TTL_MS);
@@ -357,6 +348,18 @@ chrome.runtime.onMessage.addListener(
         const stream = incomingVideoStreams.get(rawMessage.jobId);
         if (!stream || cancelledJobs.has(rawMessage.jobId)) {
           clearIncomingStream(rawMessage.jobId);
+          return false;
+        }
+        if (
+          typeof rawMessage.base64Chunk !== 'string' ||
+          rawMessage.base64Chunk.length > MAX_STREAM_CHUNK_BASE64_CHARS
+        ) {
+          clearIncomingStream(rawMessage.jobId);
+          sendToBackground({
+            type: 'OFFSCREEN_JOB_ERROR',
+            jobId: rawMessage.jobId,
+            error: 'Video chunk exceeds maximum safe transfer size.',
+          });
           return false;
         }
         clearTimeout(stream.inactivityTimer);
