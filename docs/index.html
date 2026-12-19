@@ -1630,6 +1630,36 @@
       color: var(--text-muted);
     }
 
+    .footer-links {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+    }
+
+    .footer-link {
+      color: var(--text-secondary);
+      transition: color 0.16s ease;
+    }
+
+    .footer-link:hover {
+      color: var(--teal);
+    }
+
+    .privacy-policy-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 16px;
+      font-size: 14px;
+      font-weight: 550;
+      color: var(--teal);
+      transition: opacity 0.16s ease;
+    }
+
+    .privacy-policy-link:hover {
+      opacity: 0.82;
+    }
+
     /* Calm Page Notice (when Chrome Web Store URL is not yet set) */
     .page-notice {
       position: fixed;
@@ -2540,6 +2570,12 @@
             <span>Private &amp; fast by default</span>
           </div>
           <h2>Built for speed on your hardware, with zero cloud dependency.</h2>
+          <a href="./privacy.html" class="privacy-policy-link">
+            <span>Read full privacy policy</span>
+            <svg width="14" height="14" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M7.5 5L12.5 10L7.5 15" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </a>
         </div>
 
         <div class="pillars-grid">
@@ -2621,7 +2657,10 @@
         </svg>
         <span>exTools v1.2.0</span>
       </div>
-      <span>100% local in Chrome · Manifest V3</span>
+      <div class="footer-links">
+        <a href="./privacy.html" class="footer-link">Privacy policy</a>
+        <span>100% local in Chrome · Manifest V3</span>
+      </div>
     </div>
   </footer>
 

@@ -1,6 +1,6 @@
 # Privacy Policy for exTools
 
-Last updated: December 17, 2026
+Last updated: December 18, 2026
 
 ## Overview
 
@@ -21,10 +21,10 @@ exTools does **not** collect, store, sell, or transmit any personal information,
 - **offscreen**: Runs local WebGL2, Canvas, and Web Worker media conversions inside an MV3 offscreen document.
 - **storage**: Stores your extension preferences, recent conversion history, color swatches, and temporary session PNG stack.
 - **activeTab** and **scripting**: Lets exTools interact with the active tab when you trigger an action or view the PNG stack.
-- **clipboardWrite**: Writes converted PNGs, cleaned links, or picked hex colors to your clipboard only when you explicitly invoke those actions.
-- **Host permissions (`<all_urls>`)**: Allows right-click actions and the drag-and-drop converter to work on webpages you visit, and allows local offscreen fetching of user-selected images and videos strictly for conversion. Public webpages are blocked from fetching local or private network addresses.
+- **clipboardWrite**: Writes converted PNGs, cleaned links, or picked hex colors to your clipboard only when you explicitly invoke those actions (including Ctrl+right-click image copy).
+- **Host permissions (`<all_urls>`)**: Allows right-click actions, Ctrl+right-click shortcuts, and the drag-and-drop converter to work on webpages you visit, and allows local offscreen fetching of user-selected images and videos strictly for conversion. Public webpages are blocked from fetching local or private network addresses.
 
 ## Contact
 
 If you have questions about this privacy policy, please open an issue at:
-https://github.com/CBTraining/exTools/issues
+https://github.com/greenmachine25/exTools/issues
