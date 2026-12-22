@@ -941,6 +941,38 @@ def run_e2e():
             print(f"[E2E] Quick tools Paste to png verified: {paste_res['filename']} ({paste_res['width']}x{paste_res['height']}, {paste_res['bytes']} B) mounted in top-right dock!")
             paste_popup.close()
 
+            # 16) Regression: copying text or pressing Ctrl+C with collapsed cursor in a container with an <img> must NOT trigger PNG dock
+            sw.evaluate("async () => { await chrome.storage.session.clear(); }")
+            page.evaluate(
+                """() => {
+                  const host = document.getElementById('extools-image-dock-host');
+                  if (host) host.remove();
+                  const sel = window.getSelection();
+                  sel.removeAllRanges();
+                  const r = document.createRange();
+                  r.selectNodeContents(document.querySelector('h1'));
+                  sel.addRange(r);
+                }"""
+            )
+            page.keyboard.press("Control+c")
+            page.wait_for_timeout(500)
+            # Also test collapsed selection on document.body (which contains #test-image)
+            page.evaluate(
+                """() => {
+                  const sel = window.getSelection();
+                  sel.removeAllRanges();
+                  const r = document.createRange();
+                  r.setStart(document.body, 0);
+                  r.collapse(true);
+                  sel.addRange(r);
+                }"""
+            )
+            page.keyboard.press("Control+c")
+            page.wait_for_timeout(500)
+            false_dock = page.evaluate("() => document.getElementById('extools-image-dock-host') !== null")
+            assert not false_dock, "Copying text or collapsed cursor near an <img> must not trigger PNG dock"
+            print("[E2E] Regression verified: Ctrl+C on text or collapsed cursor never grabs nearby page images!")
+
             context.close()
             print("[E2E] ALL CHECKS PASSED!")
     finally:

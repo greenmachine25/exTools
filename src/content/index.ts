@@ -596,19 +596,27 @@ function onDocumentContextMenu(event: MouseEvent): void {
 }
 
 function findSelectedImage(): HTMLImageElement | null {
-  const sel = window.getSelection();
-  if (!sel || sel.rangeCount === 0) return null;
-
-  const anchor = sel.anchorNode;
-  if (anchor instanceof HTMLImageElement) return anchor;
-  if (anchor instanceof Element) {
-    const img = anchor.querySelector('img');
-    if (img) return img;
+  // Standalone image document (e.g., an image opened directly in a tab)
+  if (
+    document.contentType?.startsWith('image/') &&
+    document.body?.children.length === 1 &&
+    document.body.firstElementChild instanceof HTMLImageElement
+  ) {
+    return document.body.firstElementChild;
   }
+
+  const sel = window.getSelection();
+  if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return null;
+
+  // If the user selected actual text, they are copying text, not an image
+  if (sel.toString().trim().length > 0) return null;
 
   try {
     const frag = sel.getRangeAt(0).cloneContents();
-    const img = frag.querySelector('img');
+    if ((frag.textContent || '').trim().length > 0) return null;
+    const imgs = frag.querySelectorAll('img');
+    if (imgs.length !== 1) return null;
+    const img = imgs[0];
     if (img instanceof HTMLImageElement && (img.currentSrc || img.src)) {
       return img;
     }
@@ -644,10 +652,14 @@ function onDocumentCopy(event: ClipboardEvent): void {
     }
   }
 
+  // Never hijack normal text copies inside form fields
+  const active = document.activeElement;
+  if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) {
+    return;
+  }
+
   const img =
-    (document.activeElement instanceof HTMLImageElement
-      ? document.activeElement
-      : null) || findSelectedImage();
+    (active instanceof HTMLImageElement ? active : null) || findSelectedImage();
 
   if (img) {
     const src = img.currentSrc || img.src;
