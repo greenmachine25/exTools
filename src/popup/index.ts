@@ -1,4 +1,4 @@
-import { hexToRgbString } from '../shared/binary.js';
+import { blobToBase64, hexToRgbString } from '../shared/binary.js';
 import type { BackgroundMessage, PopupStateResponse } from '../shared/messages.js';
 import { formatBytes } from '../shared/storage.js';
 import type {
@@ -11,6 +11,8 @@ import type {
 const actionsListEl = document.getElementById('actionsList') as HTMLDivElement;
 const recentListEl = document.getElementById('recentList') as HTMLDivElement;
 const colorSwatchesEl = document.getElementById('colorSwatches') as HTMLDivElement;
+const pastePngBtn = document.getElementById('pastePngBtn') as HTMLButtonElement;
+const pasteFallbackHintEl = document.getElementById('pasteFallbackHint') as HTMLDivElement;
 const openQrBtn = document.getElementById('openQrBtn') as HTMLButtonElement;
 const pickColorBtn = document.getElementById('pickColorBtn') as HTMLButtonElement;
 const saveStatusEl = document.getElementById('saveStatus') as HTMLSpanElement;
@@ -30,7 +32,19 @@ const enableCtrlRightClickEl = document.getElementById('enableCtrlRightClick') a
 
 let currentSettings: ExtensionSettings | null = null;
 let statusTimer: number | null = null;
+let popupCloseTimer: number | null = null;
 let resetting = false;
+let pasteInFlight = false;
+
+interface PasteToPngResponse {
+  ok: boolean;
+  shownOnTab?: boolean;
+  filename?: string;
+  width?: number;
+  height?: number;
+  bytes?: number;
+  error?: string;
+}
 
 interface EyeDropperCtor {
   new (): { open(): Promise<{ sRGBHex: string }> };
@@ -197,7 +211,210 @@ async function updateSettings(patch: Partial<ExtensionSettings>): Promise<void> 
   flashStatus('Saved');
 }
 
+function extractImageSrcFromHtml(html: string): string | null {
+  if (!html || typeof DOMParser === 'undefined') return null;
+  try {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const img = doc.querySelector('img[src]');
+    const src = img?.getAttribute('src')?.trim() || '';
+    if (src.startsWith('data:image/') || /^https?:\/\//i.test(src)) {
+      return src;
+    }
+  } catch {
+    // Ignore malformed HTML
+  }
+  return null;
+}
+
+function extractImageUrlFromText(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed || /\s/.test(trimmed)) return null;
+  if (trimmed.startsWith('data:image/') || /^https?:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+  return null;
+}
+
+async function submitPastedImage(payload: {
+  imageUrl?: string;
+  mimeType?: string;
+  base64Data?: string;
+  suggestedFilename?: string;
+}): Promise<void> {
+  if (pasteInFlight) return;
+  pasteInFlight = true;
+  pastePngBtn.disabled = true;
+  flashStatus('Converting to png...');
+  try {
+    const res = await sendBg<PasteToPngResponse>({
+      type: 'PASTE_CLIPBOARD_TO_PNG',
+      ...payload,
+    });
+    if (!res?.ok) {
+      flashStatus(res?.error || 'Could not convert clipboard image');
+      return;
+    }
+    pasteFallbackHintEl.hidden = true;
+    if (res.shownOnTab) {
+      flashStatus('Ready in png dock');
+      if (popupCloseTimer !== null) window.clearTimeout(popupCloseTimer);
+      popupCloseTimer = window.setTimeout(() => {
+        popupCloseTimer = null;
+        window.close();
+      }, 280);
+    } else {
+      flashStatus('Saved to dock · open a webpage tab');
+    }
+  } catch {
+    flashStatus('Could not convert clipboard image');
+  } finally {
+    pasteInFlight = false;
+    pastePngBtn.disabled = false;
+  }
+}
+
+async function handlePasteButtonClick(): Promise<void> {
+  if (pasteInFlight) return;
+
+  // Request optional clipboardRead only on this explicit click (never in the background)
+  if (typeof chrome !== 'undefined' && chrome.permissions) {
+    try {
+      const hasPerm = await chrome.permissions.contains({
+        permissions: ['clipboardRead'],
+      });
+      if (!hasPerm) {
+        const granted = await chrome.permissions.request({
+          permissions: ['clipboardRead'],
+        });
+        if (!granted) {
+          pasteFallbackHintEl.hidden = false;
+          flashStatus('Press Ctrl+V (or Cmd+V) to paste');
+          return;
+        }
+      }
+    } catch {
+      // Fall through and try navigator.clipboard.read() or Ctrl+V fallback
+    }
+  }
+
+  if (!navigator.clipboard || typeof navigator.clipboard.read !== 'function') {
+    pasteFallbackHintEl.hidden = false;
+    flashStatus('Press Ctrl+V (or Cmd+V) to paste');
+    return;
+  }
+
+  try {
+    const items = await navigator.clipboard.read();
+    let fallbackImageUrl: string | null = null;
+
+    for (const item of items) {
+      // Prefer direct raster image types first, then SVG
+      const imageTypes = item.types.filter((t) => t.startsWith('image/'));
+      const preferredType =
+        imageTypes.find((t) => t !== 'image/svg+xml') ?? imageTypes[0];
+
+      if (preferredType) {
+        const blob = await item.getType(preferredType);
+        if (blob.size > 0) {
+          const base64Data = await blobToBase64(blob);
+          await submitPastedImage({
+            mimeType: blob.type || preferredType,
+            base64Data,
+          });
+          return;
+        }
+      }
+
+      if (!fallbackImageUrl && item.types.includes('text/html')) {
+        const htmlBlob = await item.getType('text/html');
+        fallbackImageUrl = extractImageSrcFromHtml(await htmlBlob.text());
+      }
+      if (!fallbackImageUrl && item.types.includes('text/plain')) {
+        const textBlob = await item.getType('text/plain');
+        fallbackImageUrl = extractImageUrlFromText(await textBlob.text());
+      }
+    }
+
+    if (fallbackImageUrl) {
+      await submitPastedImage({ imageUrl: fallbackImageUrl });
+      return;
+    }
+
+    flashStatus('No image found in clipboard');
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'NotAllowedError') {
+      pasteFallbackHintEl.hidden = false;
+      flashStatus('Press Ctrl+V (or Cmd+V) to paste');
+      return;
+    }
+    flashStatus('No image found in clipboard');
+  }
+}
+
+function handleDocumentPaste(event: ClipboardEvent): void {
+  const active = document.activeElement;
+  const typingInField =
+    active instanceof HTMLInputElement ||
+    active instanceof HTMLTextAreaElement ||
+    active instanceof HTMLSelectElement;
+  if (typingInField && pasteFallbackHintEl.hidden) {
+    return;
+  }
+
+  const dt = event.clipboardData;
+  if (!dt) return;
+
+  const items = dt.items;
+  if (items) {
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file && file.size > 0) {
+          event.preventDefault();
+          void blobToBase64(file)
+            .then((base64Data) =>
+              submitPastedImage({
+                mimeType: file.type || item.type || 'image/png',
+                base64Data,
+                suggestedFilename: file.name || undefined,
+              })
+            )
+            .catch(() => flashStatus('Could not read pasted image'));
+          return;
+        }
+      }
+    }
+  }
+
+  const html = dt.getData('text/html');
+  const fromHtml = html ? extractImageSrcFromHtml(html) : null;
+  if (fromHtml) {
+    event.preventDefault();
+    void submitPastedImage({ imageUrl: fromHtml });
+    return;
+  }
+
+  const text = dt.getData('text/plain');
+  const fromText = text ? extractImageUrlFromText(text) : null;
+  if (fromText) {
+    event.preventDefault();
+    void submitPastedImage({ imageUrl: fromText });
+    return;
+  }
+
+  if (!pasteFallbackHintEl.hidden) {
+    flashStatus('No image found in clipboard');
+  }
+}
+
 function bindEvents(): void {
+  pastePngBtn.addEventListener('click', () => {
+    void handlePasteButtonClick();
+  });
+
+  document.addEventListener('paste', handleDocumentPaste);
+
   openQrBtn.addEventListener('click', () => {
     void sendBg({ type: 'OPEN_QR_GENERATOR' })
       .then(() => {
@@ -311,9 +528,14 @@ function bindEvents(): void {
   window.addEventListener(
     'pagehide',
     () => {
+      document.removeEventListener('paste', handleDocumentPaste);
       if (statusTimer !== null) {
         window.clearTimeout(statusTimer);
         statusTimer = null;
+      }
+      if (popupCloseTimer !== null) {
+        window.clearTimeout(popupCloseTimer);
+        popupCloseTimer = null;
       }
     },
     { once: true }

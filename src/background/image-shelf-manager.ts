@@ -310,11 +310,9 @@ export class ImageShelfManager {
     }
   }
 
-  private async activateGlobalShelf(
-    sourceTabId: number,
+  private async upsertShelfItem(
     res: ImageOffscreenResult,
-    filename: string,
-    writeToClipboard: boolean
+    filename: string
   ): Promise<ImageShelfPayload | null> {
     if (!res.ok || !res.pngBase64 || !res.width || !res.height || !res.bytes) {
       return null;
@@ -349,6 +347,17 @@ export class ImageShelfManager {
 
     this.activeToken = payload.shelfToken;
     await this.persistShelf();
+    return payload;
+  }
+
+  private async activateGlobalShelf(
+    sourceTabId: number,
+    res: ImageOffscreenResult,
+    filename: string,
+    writeToClipboard: boolean
+  ): Promise<ImageShelfPayload | null> {
+    const payload = await this.upsertShelfItem(res, filename);
+    if (!payload) return null;
 
     const state = this.getStateSnapshot();
     await this.sendToTopFrame(sourceTabId, {
@@ -991,6 +1000,121 @@ export class ImageShelfManager {
     } finally {
       this.releaseTabSlot(tabId);
     }
+  }
+
+  /**
+   * Triggered by the popup Quick tools "Paste to png" button (or Ctrl+V inside the popup).
+   * Converts the pasted image (binary blob, data URL, or safe http(s) URL) locally to lossless PNG,
+   * adds it to the global cross-tab PNG dock, and mounts it immediately on the active tab.
+   */
+  async pasteImageFromPopup(params: {
+    imageUrl?: string;
+    mimeType?: string;
+    base64Data?: string;
+    suggestedFilename?: string;
+  }): Promise<{
+    ok: boolean;
+    shownOnTab?: boolean;
+    filename?: string;
+    width?: number;
+    height?: number;
+    bytes?: number;
+    error?: string;
+  }> {
+    let res: ImageOffscreenResult;
+    const filename = sanitizePngFilename(
+      params.suggestedFilename ||
+        (params.imageUrl && /^https?:\/\//i.test(params.imageUrl)
+          ? derivePngFilename(params.imageUrl)
+          : `pasted_${Date.now().toString(36)}.png`)
+    );
+
+    if (typeof params.base64Data === 'string' && params.base64Data.length > 0) {
+      if (params.base64Data.length > MAX_INPAGE_BASE64_CHARS) {
+        return { ok: false, error: 'Image exceeds the 50 mb safe limit.' };
+      }
+      const requestId = generateToken('paste');
+      res = await this.callOffscreenImage(requestId, {
+        type: 'OFFSCREEN_CONVERT_IMAGE_BASE64',
+        requestId,
+        mimeType: params.mimeType || 'image/png',
+        base64Data: params.base64Data,
+        format: 'png',
+      });
+    } else if (params.imageUrl && params.imageUrl.startsWith('data:image/')) {
+      const comma = params.imageUrl.indexOf(',');
+      if (comma <= 0) {
+        return { ok: false, error: 'Malformed image data URL.' };
+      }
+      const mime = params.imageUrl.slice(5, comma).split(';')[0] || 'image/png';
+      const base64Data = params.imageUrl.slice(comma + 1);
+      if (base64Data.length > MAX_INPAGE_BASE64_CHARS) {
+        return { ok: false, error: 'Image exceeds the 50 mb safe limit.' };
+      }
+      const requestId = generateToken('paste');
+      res = await this.callOffscreenImage(requestId, {
+        type: 'OFFSCREEN_CONVERT_IMAGE_BASE64',
+        requestId,
+        mimeType: mime,
+        base64Data,
+        format: 'png',
+      });
+    } else if (params.imageUrl) {
+      // Clipboard-pasted URLs never forward ambient cookies or access private/local network hosts
+      if (!isSafeFetchTarget(params.imageUrl, false)) {
+        return { ok: false, error: 'Blocked unsafe or private network image url.' };
+      }
+      const requestId = generateToken('paste');
+      res = await this.callOffscreenImage(requestId, {
+        type: 'OFFSCREEN_CONVERT_IMAGE_URL',
+        requestId,
+        imageUrl: params.imageUrl,
+        includeCredentials: false,
+        allowPrivateNetwork: false,
+        format: 'png',
+      });
+    } else {
+      return { ok: false, error: 'No image found in clipboard.' };
+    }
+
+    if (!res.ok || !res.pngBase64 || !res.width || !res.height || !res.bytes) {
+      return { ok: false, error: res.error || 'Could not decode pasted image.' };
+    }
+
+    const [activeTab] = await chrome.tabs.query({
+      active: true,
+      currentWindow: true,
+    });
+    const canMountOnActive =
+      activeTab?.id !== undefined && this.isScriptableUrl(activeTab.url);
+
+    let payload: ImageShelfPayload | null = null;
+    if (canMountOnActive && activeTab?.id !== undefined) {
+      payload = await this.activateGlobalShelf(activeTab.id, res, filename, false);
+    } else {
+      // Restricted tab (e.g., chrome://): persist into global stack and sync open webpage tabs
+      payload = await this.upsertShelfItem(res, filename);
+      if (payload) {
+        await this.broadcastToAllTabs({
+          type: 'SHOW_IMAGE_SHELF',
+          state: this.getStateSnapshot(),
+          writeToClipboard: false,
+        });
+      }
+    }
+
+    if (!payload) {
+      return { ok: false, error: 'Could not open PNG dock.' };
+    }
+
+    return {
+      ok: true,
+      shownOnTab: canMountOnActive,
+      filename: payload.filename,
+      width: payload.width,
+      height: payload.height,
+      bytes: payload.bytes,
+    };
   }
 
   /**

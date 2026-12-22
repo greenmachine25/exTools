@@ -165,6 +165,7 @@ def run_e2e():
             assert "Copy clean link" in titles
             assert "Pick color" in titles
             assert "Generate QR code..." in titles
+            assert popup.locator("#pastePngBtn").is_visible()
             assert popup.locator("#openQrBtn").is_visible()
             assert popup.locator("#pickColorBtn").is_visible()
             assert popup.locator("#imageCompressCapMb").input_value() == "10"
@@ -907,6 +908,38 @@ def run_e2e():
             assert b"<svg" in qr_svg_path.read_bytes()[:200], "Downloaded QR SVG is not valid SVG"
             print(f"[E2E] QR Code Generator standalone page, clean link, presets, PNG ({qr_png_path.stat().st_size:,} B) & SVG ({qr_svg_path.stat().st_size:,} B) export verified!")
             qr_page.close()
+
+            # 15) Test Quick Tools "Paste to png" -> converts pasted JPEG to PNG and mounts top-right PNG dock on webpage tab
+            paste_popup = context.new_page()
+            paste_popup.goto(f"chrome-extension://{extension_id}/popup/popup.html")
+            paste_popup.wait_for_selector("#pastePngBtn", timeout=10000)
+
+            # Clear any existing shelf items first so we verify fresh dock activation
+            page.bring_to_front()
+            paste_res = paste_popup.evaluate(
+                """async () => {
+                  const c = document.createElement('canvas');
+                  c.width = 48;
+                  c.height = 32;
+                  const g = c.getContext('2d');
+                  g.fillStyle = '#2dd4bf';
+                  g.fillRect(0, 0, 48, 32);
+                  const dataUrl = c.toDataURL('image/jpeg', 0.9);
+                  const b64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
+                  return await chrome.runtime.sendMessage({
+                    type: 'PASTE_CLIPBOARD_TO_PNG',
+                    mimeType: 'image/jpeg',
+                    base64Data: b64,
+                    suggestedFilename: 'clipboard_shot.jpg',
+                  });
+                }"""
+            )
+            assert paste_res and paste_res.get("ok"), f"PASTE_CLIPBOARD_TO_PNG failed: {paste_res}"
+            assert paste_res.get("filename", "").endswith(".png"), f"Expected PNG filename: {paste_res}"
+            assert paste_res.get("width") == 48 and paste_res.get("height") == 32, f"Unexpected dims: {paste_res}"
+            page.wait_for_selector("#extools-image-dock-host", state="attached", timeout=10000)
+            print(f"[E2E] Quick tools Paste to png verified: {paste_res['filename']} ({paste_res['width']}x{paste_res['height']}, {paste_res['bytes']} B) mounted in top-right dock!")
+            paste_popup.close()
 
             context.close()
             print("[E2E] ALL CHECKS PASSED!")

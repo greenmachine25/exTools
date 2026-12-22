@@ -35,10 +35,46 @@
             </svg>
             <h2>Quick tools</h2>
           </div>
-          <div class="quick-btn-group">
-            <button id="openQrBtn" class="ghost-pill-btn" type="button">QR code</button>
-            <button id="pickColorBtn" class="accent-pill-btn" type="button">Pick color</button>
-          </div>
+          <span class="badge-pill">local</span>
+        </div>
+        <div class="quick-tools-row">
+          <button id="pastePngBtn" class="ghost-pill-btn quick-tool-btn" type="button" title="Paste clipboard image as lossless png into the top-right dock">
+            <svg class="btn-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <defs>
+                <linearGradient id="ic-paste-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stop-color="#a3e635" />
+                  <stop offset="100%" stop-color="#2dd4bf" />
+                </linearGradient>
+              </defs>
+              <rect x="4" y="4.5" width="12" height="12.5" rx="2.4" stroke="url(#ic-paste-grad)" stroke-width="1.6" />
+              <path d="M7.5 4.5V3.8C7.5 3.1 8.1 2.5 8.8 2.5H11.2C11.9 2.5 12.5 3.1 12.5 3.8V4.5" stroke="url(#ic-paste-grad)" stroke-width="1.5" stroke-linecap="round" />
+              <path d="M6.8 13.4L9.2 10.8L11 12.5L12.6 10.9L14.2 13.4" stroke="url(#ic-paste-grad)" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <span>Paste to png</span>
+          </button>
+          <button id="openQrBtn" class="ghost-pill-btn quick-tool-btn" type="button" title="Open local QR code generator">
+            <svg class="btn-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <defs>
+                <linearGradient id="ic-qr-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stop-color="#a3e635" />
+                  <stop offset="100%" stop-color="#2dd4bf" />
+                </linearGradient>
+              </defs>
+              <rect x="3.2" y="3.2" width="5.2" height="5.2" rx="1.1" stroke="url(#ic-qr-grad)" stroke-width="1.55" />
+              <rect x="11.6" y="3.2" width="5.2" height="5.2" rx="1.1" stroke="url(#ic-qr-grad)" stroke-width="1.55" />
+              <rect x="3.2" y="11.6" width="5.2" height="5.2" rx="1.1" stroke="url(#ic-qr-grad)" stroke-width="1.55" />
+              <circle cx="12.5" cy="12.5" r="1.05" fill="url(#ic-qr-grad)" />
+              <circle cx="15.8" cy="15.8" r="1.05" fill="url(#ic-qr-grad)" />
+              <circle cx="15.8" cy="12.5" r="1.05" fill="url(#ic-qr-grad)" />
+            </svg>
+            <span>QR code</span>
+          </button>
+          <button id="pickColorBtn" class="accent-pill-btn quick-tool-btn" type="button" title="Sample any pixel color on screen">
+            <span>Pick color</span>
+          </button>
+        </div>
+        <div id="pasteFallbackHint" class="paste-fallback-hint" hidden>
+          Press Ctrl+V (or Cmd+V) to paste clipboard image into the png dock.
         </div>
         <div id="colorSwatches" class="swatch-row">
           <div class="empty-note">Sample any pixel on screen to copy its hex code.</div>

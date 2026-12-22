@@ -408,6 +408,22 @@ chrome.runtime.onMessage.addListener(
         return true;
       }
 
+      case 'PASTE_CLIPBOARD_TO_PNG': {
+        if (!isPopupSender(sender, runtimeId, popupPrefix)) {
+          sendResponse({ ok: false, error: 'Invalid sender' });
+          return false;
+        }
+        void imageShelfManager
+          .pasteImageFromPopup({
+            imageUrl: rawMessage.imageUrl,
+            mimeType: rawMessage.mimeType,
+            base64Data: rawMessage.base64Data,
+            suggestedFilename: rawMessage.suggestedFilename,
+          })
+          .then((result) => sendResponse(result));
+        return true;
+      }
+
       case 'GET_POPUP_STATE': {
         if (!isPopupSender(sender, runtimeId, popupPrefix)) {
           return false;

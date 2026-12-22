@@ -80,6 +80,13 @@ export type BackgroundMessage =
       initialData?: string;
     }
   | {
+      type: 'PASTE_CLIPBOARD_TO_PNG';
+      imageUrl?: string;
+      mimeType?: string;
+      base64Data?: string;
+      suggestedFilename?: string;
+    }
+  | {
       type: 'GET_POPUP_STATE';
     }
   | {
